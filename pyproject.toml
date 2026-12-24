@@ -1,0 +1,19 @@
+[project]
+name = "plotterey"
+version = "0.1.0"
+description = "See your table at true scale and plot exactly what you see, on an AxiDraw SE/A3"
+requires-python = ">=3.12"
+dependencies = ["numpy", "pyserial", "starlette", "uvicorn", "websockets"]
+
+[project.scripts]
+plotterey = "plotterey.__main__:main"
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
