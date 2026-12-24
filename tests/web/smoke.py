@@ -30,6 +30,7 @@ from websockets.asyncio.client import connect
 from plotterey.controller import Controller
 from plotterey.ebb import Ebb
 from plotterey.fake_ebb import FakeBoard
+from plotterey.machine import servo_value
 from plotterey.server import create_app
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +40,7 @@ CHROMIUM = shutil.which("chromium") or shutil.which("chromium-browser") or shuti
 TOKEN = "smoke-test"
 WIDTH, HEIGHT = 1265, 655
 SHOTS = Path(os.environ.get("PLOTTEREY_SHOTS") or tempfile.gettempdir())
+REHOME = "Release the arm to set Home again?"
 HOME_HINT = "Slide the arm to the back-left corner, then click Home"
 SIGNATURE = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">'
@@ -87,7 +89,8 @@ class Page:
         profile = folder / "chromium"
         process = subprocess.Popen(
             [CHROMIUM, "--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-gpu",
-             "--disable-extensions", "--remote-debugging-port=0", f"--user-data-dir={profile}",
+             "--disable-extensions", "--disable-component-update", "--disable-background-networking",
+             "--remote-debugging-port=0", f"--user-data-dir={profile}",
              f"--window-size={WIDTH},{HEIGHT}", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -257,8 +260,16 @@ async def plot_flow(site, page, folder):
     assert site.board.drawn == [], "the preview drew something"
     await page.click("#go")  # Done
     await page.wait("document.querySelector('#go').innerText === 'Plot' && !document.querySelector('#go').disabled")
-    await page.click("#go")
-    await page.wait("document.querySelector('#go').innerText === 'Pause' && !document.querySelector('#go').disabled", what="plotting")
+    other = await Page.open(folder / "second")  # a second tab, open before the plot starts
+    try:
+        await other.go(site.url)
+        await page.click("#go")
+        await page.wait("document.querySelector('#go').innerText === 'Pause' && !document.querySelector('#go').disabled", what="plotting")
+        await other.wait("document.querySelector('#go').innerText === 'Pause' && document.querySelectorAll('#gI path').length > 0",
+                         what="the running plot in a second tab")
+        assert not other.errors, other.errors
+    finally:
+        await other.close()
     await asyncio.sleep(0.8)
     await page.click("#go")  # Pause
     await page.wait("document.querySelector('#say').innerText === 'Paused'", what="paused")
@@ -270,6 +281,11 @@ async def plot_flow(site, page, folder):
     await page.wait("document.querySelector('#say') && document.querySelector('#say').innerText === 'Swap the pen'", 30, "the pen swap")
     await page.screenshot(SHOTS / "plotterey-sand-swap.png")
     assert not await page.overflow(), f"swap: {await page.overflow()}"
+    await page.click("#pens .sw")  # the next pen is a brush after all
+    await page.wait("!document.querySelector('#wheel').hidden", what="the pen window during the swap")
+    await page.click("#pre [data-pre=Brush]")
+    await page.js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    log_before = len(site.board.log)
     await page.click("#go")  # Continue with the next pen
     await page.wait("document.querySelector('#go').innerText === 'Pause'", what="the second pen")
     await asyncio.sleep(0.5)
@@ -277,6 +293,8 @@ async def plot_flow(site, page, folder):
     await page.wait("document.querySelector('#go').innerText === 'Pause' && document.querySelectorAll('#gI path').length > 0",
                     what="the job found again after reload, with its lines")
     await page.wait("document.querySelector('#go').innerText === 'Plot'", 30, "the end of the plot")
+    lowered = {c for c in site.board.log[log_before:] if c.startswith("SC,5,")}
+    assert f"SC,5,{servo_value(6)}" in lowered, f"the brush's draw height did not reach the plotter: {lowered}"
     screen = await page.js(SCREEN_STROKES)
     drawn = site.board.drawn
     assert len(drawn) >= 3, f"only {len(drawn)} lines drawn"
@@ -345,6 +363,13 @@ async def looks(site, page, folder):
     await page.click("#theme")  # back to sand
     await page.click("#home")
     await page.wait("!!document.querySelector('#est')")
+    await page.click("#rehome")
+    await page.wait(f"document.querySelector('#say')?.innerText === {json.dumps(REHOME)}")
+    await page.screenshot(shots / "plotterey-sand-rehome.png")
+    assert not await page.overflow(), f"set Home again: {await page.overflow()}"
+    await page.click("#alt")  # Cancel
+    await page.wait("document.querySelector('#alt').innerText === 'Preview'")
+    assert site.board.motors_on, "cancelled, yet the arm was released"
     await page.click("#alt")
     await page.wait("!!document.querySelector('#seek')", what="the preview")
     await page.screenshot(shots / "plotterey-sand-preview.png")
@@ -420,6 +445,21 @@ async def saved(site, page, folder):
     await page.click("#yes")
     await page.wait("document.querySelector('#go').innerText === 'Plot' && !document.querySelector('#ring')", what="aligned")
     assert site.board.drawn == [], "aligning drew something"
+    await asyncio.sleep(0.8)
+    await page.reload()
+    await page.wait("document.querySelector('#status').innerText.includes('Simulated') && !!document.querySelector('#est')",
+                    what="the page back, Home still set")
+    await asyncio.sleep(0.3)
+    assert not await page.js("!!document.querySelector('#ring')"), "the alignment was lost on reload"
+    await page.click("#rehome")
+    await page.wait(f"document.querySelector('#say')?.innerText === {json.dumps(REHOME)}", what="Set Home again, asked first")
+    await page.screenshot(SHOTS / "plotterey-dark-rehome.png")
+    assert not await page.overflow(), f"set Home again: {await page.overflow()}"
+    await page.click("#go")  # Release
+    await page.wait(f"document.querySelector('#say')?.innerText === {json.dumps(HOME_HINT)}", what="the Home step again")
+    assert not site.board.motors_on, "the arm was not released"
+    await page.click("#home")
+    await page.wait("!!document.querySelector('#ring')", what="the alignment gone with the new Home")
     # A save that fails is shown.
     site.data.chmod(0o500)
     try:
@@ -471,6 +511,78 @@ async def unplugged(site, page, folder):
     assert worst <= 0.02, f"after continuing, a drawn point is {worst:.4f} mm off"
 
 
+async def nudges(page, button: str, times: int) -> None:
+    for _ in range(times):
+        await page.click(f"[data-j='{button}']")
+    await asyncio.sleep(0.4)
+
+
+async def align(page, right: int, down: int, edge: int) -> None:
+    """Hover over the corner, moved by whole mm, then over the edge, moved up or down."""
+    await page.wait("document.querySelector('#pad').style.display === 'block'", what="the alignment pad")
+    await nudges(page, "1,0", right)
+    await nudges(page, "0,1", down)
+    await page.click("#yes")
+    await page.wait("document.querySelector('#say').innerText === 'Hover over the edge'")
+    await page.wait("document.querySelector('#pad').style.display === 'block'", what="the pad at the edge")
+    await nudges(page, "0,1" if edge > 0 else "0,-1", abs(edge))
+    await page.click("#yes")
+
+
+async def realign(site, page, folder):
+    """Unplugged mid-line on an aligned painting; Home, align differently, continue: lines land where the screen shows them."""
+    photo = folder / "Field 30x20cm.png"
+    photo.write_bytes(png(300, 200))
+    await page.files([photo])
+    await page.wait("document.querySelector('#dim').innerText === '30 × 20 cm'", what="the painting")
+    await page.files([SAMPLES / "two-pens.svg"])
+    await page.wait("document.querySelectorAll('#layers [data-sel]').length === 2")
+    await page.click("[data-sc='']")
+    await page.wait("document.querySelector('#status').innerText.includes('Simulated')")
+    await page.click("#home")
+    await page.wait("!!document.querySelector('#ring')", what="the ring to align")
+    await page.click("#ring")
+    await align(page, right=5, down=3, edge=2)
+    await page.wait("document.querySelector('#go').innerText === 'Plot' && !document.querySelector('#ring')", what="aligned")
+    first = await page.js(SCREEN_STROKES)
+    await page.click("#go")
+    await page.wait("document.querySelector('#go').innerText === 'Pause'", what="plotting")
+    for _ in range(600):  # unplug in the middle of a line
+        if not site.board.pen_up and site.board.drawn and len(site.board.drawn[-1]) > 3:
+            break
+        await asyncio.sleep(0.01)
+    site.board.unplug()
+    await page.wait("!document.querySelector('#lifthand').hidden", what="'Lift the pen by hand'")
+    await page.click("#lifted")
+    before = len(site.board.drawn)
+    site.board._unplugged = False
+    site.board.where = (0, 0)  # slid back to the corner by hand
+    await page.wait(f"document.querySelector('#say').innerText === {json.dumps(HOME_HINT)}", what="the Home step")
+    await page.click("#home")
+    await page.wait("document.querySelector('#go').innerText === 'Align' && !document.querySelector('#go').disabled", what="Align")
+    await page.screenshot(SHOTS / "plotterey-sand-realign.png")
+    assert not await page.overflow(), f"align again: {await page.overflow()}"
+    await page.click("#go")
+    await align(page, right=2, down=7, edge=-4)
+    await page.wait("document.querySelector('#go').innerText === 'Continue' && !document.querySelector('#go').disabled", what="Continue")
+    await page.click("#go")
+    await page.wait("document.querySelector('#say')?.innerText === 'Swap the pen'", 30, "the pen swap")
+    ink = await page.js("""[...document.querySelectorAll('#gI > g > path')].filter(e => e.getAttribute('stroke-dasharray') === 'none')
+        .flatMap(e => e.getAttribute('d').split('M').filter(Boolean).map(l => l.split('L').map(p => p.trim().split(' ').map(Number))))""")
+    work = await page.js(SCREEN_STROKES)
+    shown = max(near_line(p, work) for line in ink for p in line)
+    assert shown <= 0.02, f"the plan's lines are not shown where the work is now ({shown:.4f} mm)"
+    await page.click("#go")
+    await page.wait("document.querySelector('#go').innerText === 'Plot'", 40, "the end of the plot")
+    screen = await page.js(SCREEN_STROKES)
+    after = [p for line in site.board.drawn[before:] for p in line]
+    assert after, "nothing drawn after continuing"
+    worst = max(near_line(p, screen) for p in after)
+    assert worst <= 0.02, f"after aligning again, a drawn point is {worst:.4f} mm from the work on screen"
+    assert max(near_line(p, first) for p in after) > 1, "the new alignment made no difference"
+    print(f"     realigned: {len(after)} points within {worst:.4f} mm of the screen")
+
+
 def png(width: int, height: int) -> bytes:
     rows = b"".join(b"\0" + bytes([180, 150 + (y % 60), 120]) * width for y in range(height))
     chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -488,6 +600,7 @@ async def main() -> int:
         part("looks", True, looks),
         part("saved", False, saved),
         part("unplugged", False, unplugged),
+        part("realign", False, realign),
         return_exceptions=True,
     )
     failed = [r for r in results if isinstance(r, BaseException)]

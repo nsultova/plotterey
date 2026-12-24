@@ -24,6 +24,10 @@ export const state = {
   ghost: [0, 0], // the preview's pen
   trail: null, // the dry run's path so far
   offer: false, // Plot was pressed for a painting that is not aligned
+  alignedHome: null, // the server's name for the Home the alignment was made on
+  savedAlignment: undefined, // from the saved work, until the server says which Home holds
+  rehome: false, // asking before Set Home again
+  jobInfo: null, // { id, groups, pens, alignment } of the plot this tab started
 };
 
 let lastId = 0;
@@ -231,6 +235,7 @@ export function deleteLayer(layer) {
 /** Forget the alignment: the canvas corner lies under the pen at Home again. */
 export function forgetAlignment() {
   state.aligned = false;
+  state.alignedHome = null;
   state.tilt = 0;
   state.step = 0;
   state.target = null;
@@ -273,6 +278,7 @@ export function saveable() {
       w: p.w, h: p.h, name: p.name, hide: p.hide, photo: p.photo ?? null, shown: p.shown ?? null,
       crop: p.crop, free: p.free, corners: p.corners,
     },
+    alignment: state.aligned ? { home: state.alignedHome, offset: state.offset, tilt: state.tilt } : null,
     layers,
     pens,
     places,
@@ -280,7 +286,7 @@ export function saveable() {
   };
 }
 
-/** Put saved work back. Alignment is not part of it: it is only known while Home stays set. */
+/** Put saved work back. Alignment waits: it only holds while the Home it was made on holds. */
 export function restore(saved) {
   const pens = (saved.pens || []).map(p => ({ ...p })), places = (saved.places || []).map(p => ({ ...p }));
   for (const [kind, values] of Object.entries(saved.presets || {})) if (PRESETS[kind]) Object.assign(PRESETS[kind], values);
@@ -298,6 +304,7 @@ export function restore(saved) {
     ...l, pen: pens[l.pen] || newPen('#000000'), at: places[l.at] || { x: 0, y: 0, scale: 1, angle: 0 },
   }));
   lastId = Math.max(0, ...state.layers.map(l => l.id));
+  state.savedAlignment = saved.alignment || null; // checked against Home once the server answers
   state.selected = layerById(saved.selected) ? saved.selected : null;
   past = [];
 }

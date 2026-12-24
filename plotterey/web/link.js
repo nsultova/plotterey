@@ -6,6 +6,7 @@ export const server = {
   connected: false,
   simulated: false,
   homed: false,
+  home: null, // a new name each time Home is set
   position: null,
   height: null,
   busy: false,
@@ -15,9 +16,9 @@ export const server = {
 };
 
 const listeners = { state: () => {}, error: () => {}, closed: () => {} };
+const asked = new Map(); // answers still to come, by request number
 let socket = null;
-let plans = []; // waiting for a plan, oldest first: { passes, resolve, reject }
-let planning = null;
+let lastRequest = 0;
 
 /** on: { state(server), error(text), closed() } */
 export function connect(on) {
@@ -30,28 +31,28 @@ function open() {
   socket.addEventListener('message', event => receive(JSON.parse(event.data)));
   socket.addEventListener('close', () => {
     const was = server.online;
-    Object.assign(server, { online: false, connected: false, homed: false, busy: false, position: null });
-    if (planning) planning.reject(Error('Plotterey is not running'));
-    planning = null;
-    for (const waiting of plans) waiting.reject(Error('Plotterey is not running'));
-    plans = [];
+    Object.assign(server, { online: false, connected: false, homed: false, home: null, busy: false, position: null });
+    for (const waiting of asked.values()) waiting.reject(Error('Plotterey is not running'));
+    asked.clear();
     if (was) listeners.closed();
     setTimeout(open, 1500);
   });
 }
 
 function receive(message) {
-  if (message.type === 'state') {
-    const { type, ...rest } = message;
+  const { type, re, ...rest } = message;
+  if (type === 'state') {
     Object.assign(server, rest, { online: true });
     listeners.state(server);
-  } else if (message.type === 'plan') {
-    const { type, ...plan } = message;
-    finishPlan(waiting => waiting.resolve(plan));
-  } else if (message.type === 'error') {
-    // The server does not say which request failed; a plan waiting for an answer is the likely one.
-    if (planning) finishPlan(waiting => waiting.reject(Error(message.text)));
-    else listeners.error(message.text);
+    return;
+  }
+  const waiting = asked.get(re);
+  if (waiting) {
+    asked.delete(re);
+    if (type === 'plan') waiting.resolve(rest);
+    else waiting.reject(Error(rest.text));
+  } else if (type === 'error') {
+    listeners.error(rest.text);
   }
 }
 
@@ -61,31 +62,20 @@ export function send(command, details = {}) {
   return true;
 }
 
-/** Ask the server to order and time pen passes (machine mm). One request at a time. */
-export function requestPlan(passes) {
+/** Send a request and wait for its answer: a plan, or an error that is thrown. */
+function ask(command, details = {}) {
   return new Promise((resolve, reject) => {
-    plans.push({ passes, resolve, reject });
-    nextPlan();
+    const re = ++lastRequest;
+    if (!send(command, { ...details, re })) return reject(Error('Plotterey is not running'));
+    asked.set(re, { resolve, reject });
   });
 }
 
-function nextPlan() {
-  if (planning || !plans.length) return;
-  planning = plans.shift();
-  if (!send('plan', { passes: planning.passes })) {
-    const failed = planning;
-    planning = null;
-    failed.reject(Error('Plotterey is not running'));
-    nextPlan();
-  }
-}
+/** Ask the server to order and time pen passes (machine mm). */
+export const requestPlan = passes => ask('plan', { passes });
 
-function finishPlan(settle) {
-  const done = planning;
-  planning = null;
-  if (done) settle(done);
-  nextPlan();
-}
+/** The plan of the server's latest plot, as it is now. */
+export const requestJobPlan = () => ask('job_plan');
 
 // Saved work
 

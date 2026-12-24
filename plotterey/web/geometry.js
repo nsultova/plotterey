@@ -83,3 +83,14 @@ export function machineToCanvasTransform(place) {
   const ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
   return `matrix(${ia} ${ib} ${ic} ${id} ${-(ia * o[0] + ic * o[1])} ${-(ib * o[0] + id * o[1])})`;
 }
+
+/**
+ * How work placed with one alignment moves when the canvas is aligned again:
+ * new = rotate(old, angle) + (x, y), in machine mm. Turn and size stay the same.
+ */
+export function alignmentShift(from, to) {
+  const angle = to.tilt - from.tilt, turned = rotate(from.offset, angle);
+  const x = to.offset[0] - turned[0], y = to.offset[1] - turned[1];
+  const tidy = v => (Math.abs(v) < 1e-9 ? 0 : v);
+  return { angle: tidy(angle), x: tidy(x), y: tidy(y) };
+}

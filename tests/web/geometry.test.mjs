@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  canvasSize, chooseTurn, footprint, fromWorld, toWorld, cornerToWorld, REACH,
+  alignmentShift, canvasSize, chooseTurn, footprint, fromWorld, toWorld, cornerToWorld, REACH, rotate,
 } from '../../plotterey/web/geometry.js';
 import { sizeInName } from '../../plotterey/web/photo.js';
 import { groupPasses } from '../../plotterey/web/layers.js';
@@ -99,4 +99,17 @@ test('the plan timeline gives the position at any moment', () => {
   close(positionAt(events, 2), [10, 10]);
   close(positionAt(events, 2.5), [15, 10]);
   close(positionAt(events, 9), [20, 10]);
+});
+
+test('a new alignment moves what is left of a plot onto the work where it lies now', () => {
+  for (const turn of TURNS) {
+    const before = { size: [400, 250], turn, tilt: 2.5, offset: [12, 7] };
+    const after = { size: [400, 250], turn, tilt: -4, offset: [3.5, 19] };
+    const shift = alignmentShift(before, after);
+    for (const p of [[0, 0], [400, 250], [120, 33]]) {
+      const old = toWorld(p, before), moved = rotate(old, shift.angle);
+      close([moved[0] + shift.x, moved[1] + shift.y], toWorld(p, after), 1e-9);
+    }
+  }
+  assert.deepEqual(alignmentShift({ tilt: 1, offset: [2, 3] }, { tilt: 1, offset: [2, 3] }), { angle: 0, x: 0, y: 0 });
 });

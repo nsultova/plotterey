@@ -20,6 +20,7 @@ const BIN = icon('M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10');
 const PLAY = '<path d="M6.500 4l9 6-9 6z" fill="currentColor"/>';
 const HOLD = '<path d="M7 4.500v11M13 4.500v11"/>';
 export const HOME_HINT = 'Slide the arm to the back-left corner, then click Home';
+export const REHOME = 'Release the arm to set Home again?';
 
 export const minutes = t => {
   t = Math.max(0, Math.round(t));
@@ -141,6 +142,9 @@ export function bar() {
   if (state.step) {
     set('', 'Cancel', false, true, '', 'cancel');
     say(state.step === 1 ? 'Hover over the corner' : 'Hover over the edge');
+  } else if (state.rehome) {
+    set('Cancel', 'Release', true, true, 'rehome', 'release');
+    say(REHOME);
   } else if (run?.mode === 'preview') {
     set('Dry run', 'Done', !reason, true, 'dry', 'done');
     alt.title = reason || 'The real pen travels around the drawing without touching it';
@@ -185,8 +189,10 @@ function plotBar(job, set, say, clock) {
     if (!reason && isPainting() && !state.aligned) set('End', 'Align', !ending, !ending, 'end', 'align');
     else set('End', 'Continue', !ending, !reason && !ending, 'end', 'resume');
     $('#go').title = reason;
-    if (server.connected && !server.homed) say(HOME_HINT);
-    else say(job.error || 'Something went wrong', 'bad');
+    if (!server.connected) say(job.error || 'Connect the plotter', 'bad');
+    else if (!server.homed) say(HOME_HINT);
+    else if (isPainting() && !state.aligned) say('Align the corners again');
+    else say('Ready to continue');
   } else if (job.state === 'swapping') {
     set('Abort', 'Continue', !ending, !ending, 'abort', 'resume');
     left.innerHTML = '<span id="say">Swap the pen</span>' + jobPen(job);

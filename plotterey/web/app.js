@@ -5,7 +5,7 @@
 // preview shows and what the plot draws. During a plot the pen follows the server's position.
 
 import {
-  MAX_TILT, clamp, cornerToWorld, distance, intoReach, rotate,
+  MAX_TILT, alignmentShift, clamp, cornerToWorld, distance, intoReach, rotate,
 } from './geometry.js';
 import {
   addSignature, addSvg, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
@@ -13,7 +13,7 @@ import {
   strokes, tableFootprint, toMachine, undo,
 } from './layers.js';
 import {
-  connect, loadProject, loadSignature, requestPlan, saveProject, send, server,
+  connect, loadProject, loadSignature, requestJobPlan, requestPlan, saveProject, send, server,
 } from './link.js';
 import {
   CHEVRONS, activeJob, bar, cannotMove, hideToast, icon, minutes, panel, status, time, toast,
@@ -53,7 +53,7 @@ const project = () => ({
   version: 1,
   theme: document.documentElement.dataset.theme,
   ...saveable(),
-  job: state.jobRecord || null,
+  job: state.jobInfo || null,
 });
 
 async function save(leaving = false) {
@@ -86,11 +86,6 @@ function planRequest() {
     })),
   };
 }
-
-const plainPlan = plan => ({
-  id: plan.id, total: plan.total, marks: plan.marks, passes: plan.passes,
-  events: plan.events.map(({ pen, up, pts, t0, t1 }) => ({ pen, up, pts, t0, t1 })),
-});
 
 let estimateTimer = null, estimateKey = null;
 
@@ -125,7 +120,7 @@ async function withPlan(use) {
   bar();
   try {
     const plan = await requestPlan(request.passes);
-    use(plan, request.groups);
+    use(plan, request.groups, request.passes);
   } catch (error) {
     toast(error.message);
   } finally {
@@ -208,6 +203,8 @@ function dryRunEnded() {
 
 // Plot
 
+const currentAlignment = () => ({ offset: [...state.offset], tilt: state.tilt });
+
 function plot(anyway = false) {
   if (!anyway && isPainting() && !state.aligned && state.dryKey !== JSON.stringify(outlines())) {
     state.offer = true;
@@ -215,9 +212,10 @@ function plot(anyway = false) {
   }
   state.offer = false;
   if (state.run?.mode === 'preview') stopPreview();
-  withPlan((plan, groups) => {
+  withPlan((plan, groups, passes) => {
     if (!send('plot', { id: plan.id })) throw Error('Plotterey is not running');
-    state.jobRecord = { total: plan.total, groups, plan: plainPlan(plan) };
+    // What the job was made with: needed to continue it with changed pens or a new alignment.
+    state.jobInfo = { id: plan.id, groups, pens: passes.map(p => p.pen), alignment: currentAlignment() };
     state.run = { mode: 'plot', plan: preparePlan(plan), groups, time: 0, sentAt: performance.now(), started: false };
     state.liftedByHand = false;
     closePen();
@@ -231,40 +229,79 @@ function followJob() {
   if (job) {
     if (run?.mode !== 'plot') {
       if (run?.mode === 'preview') stopPreview();
-      const record = state.jobRecord, same = record && record.total === job.total && record.plan.passes.length === job.passes;
-      state.run = {
-        mode: 'plot', plan: same ? preparePlan(structuredClone(record.plan)) : null, groups: same ? record.groups : null,
-        time: job.t, started: true,
-      };
+      state.run = { mode: 'plot', plan: null, groups: null, time: job.t, started: true };
       state.step = 0;
       state.offer = false;
+      state.rehome = false;
       closePen();
-      if (!same) findJobRecord(job);
+      fetchJobPlan();
+      if (state.jobInfo?.id !== job.id) findJobInfo(job.id);
       panel();
     }
+    if (state.jobInfo?.id === job.id) state.run.groups = state.jobInfo.groups;
     state.run.started = true;
     state.run.time = job.t;
     if (!job.lift_by_hand) state.liftedByHand = false;
+    if (continuing && job.state === 'plotting') {
+      // The server took the changes: remember them, and show the work where it is now.
+      Object.assign(state.jobInfo, continuing);
+      const shifted = !!continuing.alignment;
+      continuing = null;
+      scheduleSave();
+      if (shifted) fetchJobPlan();
+    }
   } else if (run?.mode === 'plot' && (run.started || performance.now() - run.sentAt > 5000)) {
     state.run = null;
-    state.jobRecord = null;
+    state.jobInfo = null;
+    continuing = null;
     scheduleSave();
     draw();
   }
 }
 
-/** Another tab may have started the job: its plan is in the saved work. */
-async function findJobRecord(job) {
+/** The running job's plan, from the server, for a tab that did not start it or after a shift. */
+async function fetchJobPlan() {
   try {
-    const record = (await loadProject())?.job;
-    if (!record || record.total !== job.total || state.run?.mode !== 'plot' || state.run.plan) return;
-    state.jobRecord = record;
-    state.run.plan = preparePlan(structuredClone(record.plan));
-    state.run.groups = record.groups;
+    const plan = await requestJobPlan();
+    if (state.run?.mode !== 'plot' || plan.id !== server.job?.id) return;
+    state.run.plan = preparePlan(plan);
     draw();
   } catch {
     // The job is still shown, without its lines.
   }
+}
+
+/** The tab that started the job kept what it was made with in the saved work. */
+async function findJobInfo(id) {
+  try {
+    const info = (await loadProject())?.job;
+    if (info?.id === id && server.job?.id === id) {
+      state.jobInfo = info;
+      bar();
+    }
+  } catch {
+    // Without it, pens and alignment cannot be changed before continuing.
+  }
+}
+
+let continuing = null; // changes sent with `resume`, until the job runs again
+
+/** Carry on. After a new alignment the rest is moved onto the work; changed pens are used from now on. */
+function resume() {
+  const info = state.jobInfo, details = {};
+  continuing = null;
+  if (info && info.id === server.job?.id) {
+    const now = currentAlignment(), shift = alignmentShift(info.alignment, now);
+    const pens = info.groups.map((ids, index) => {
+      const pen = ids.map(layerById).find(Boolean)?.pen;
+      return pen ? { tip: pen.tip, up: pen.up, down: pen.down } : info.pens[index];
+    });
+    if (shift.angle || shift.x || shift.y) details.shift = shift;
+    if (JSON.stringify(pens) !== JSON.stringify(info.pens)) details.pens = pens;
+    continuing = { ...(details.shift && { alignment: now }), ...(details.pens && { pens }) };
+  }
+  closePen();
+  send('resume', details);
 }
 
 // Moving the pen by hand, and alignment
@@ -332,6 +369,7 @@ function confirmCorner() {
   } else {
     state.step = 0;
     state.aligned = true;
+    state.alignedHome = server.home; // the alignment holds while this Home holds
     state.target = null;
     liftThen(() => send('move', { x: server.park[0], y: server.park[1] }));
     changed();
@@ -381,11 +419,23 @@ function clickHome() {
 let last = {}, barKey = '';
 
 function onState() {
-  if (last.homed && !server.homed && (state.aligned || state.step)) {
-    forgetAlignment(); // the position was lost, and with it where the canvas lies
+  if (state.savedAlignment !== undefined) {
+    // Saved alignment comes back only while the Home it was made on still holds.
+    const saved = state.savedAlignment;
+    state.savedAlignment = undefined;
+    if (saved && server.home && saved.home === server.home && !state.step) {
+      Object.assign(state, { aligned: true, alignedHome: saved.home, offset: saved.offset, tilt: saved.tilt });
+      panel();
+    }
+  }
+  const lost = (last.homed && !server.homed && state.step) || (state.aligned && server.home !== state.alignedHome);
+  if (lost) {
+    forgetAlignment(); // the position was lost or Home set anew, and with it where the canvas lies
     state.moving = false;
+    scheduleSave();
     panel();
   }
+  if (state.rehome && !canGrab()) state.rehome = false;
   if (state.moving && server.position && state.target && distance(server.position, state.target) < 0.05) {
     state.moving = false;
   }
@@ -401,13 +451,14 @@ function onState() {
     if (!server.busy && (run.seenBusy || performance.now() - run.since > 2000)) dryRunEnded();
   }
   followJob();
+  if (server.job?.state === 'error' && last.job?.state !== 'error' && server.job.error) toast(server.job.error);
   onServerState();
   showHoverHeight();
   last = { ...server };
   const job = server.job;
   const key = JSON.stringify([
     server.online, server.connected, server.homed, server.busy, server.problem, job?.state, job?.pass, job?.error,
-    job?.lift_by_hand, state.run?.mode, state.run?.ending, state.moving, state.step,
+    job?.lift_by_hand, state.run?.mode, state.run?.ending, state.moving, state.step, state.rehome, server.home,
   ]);
   if (key !== barKey) {
     barKey = key;
@@ -421,6 +472,7 @@ function onState() {
 
 function onError(text) {
   if (state.run?.mode === 'plot' && !state.run.started) state.run = null;
+  continuing = null;
   afterLift = null;
   state.moving = false;
   toast(text);
@@ -428,8 +480,8 @@ function onError(text) {
 }
 
 function onClosed() {
-  // A new connection may be a new start of the server: the alignment can no longer be trusted.
-  if (state.aligned || state.step) forgetAlignment();
+  // The alignment is checked against Home when the connection is back.
+  if (state.step) forgetAlignment();
   state.moving = false;
   afterLift = null;
   estimateKey = null;
@@ -439,6 +491,7 @@ function onClosed() {
 // Files
 
 async function take(files) {
+  if (state.run || state.step) return; // the work stays as it is while a plot or alignment is under way
   for (const file of files) {
     try {
       if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') {
@@ -468,9 +521,14 @@ function act(action) {
     case 'stop': return stopDryRun();
     case 'cancel': return cancelAlign();
     case 'pause': return send('pause');
-    case 'resume':
-      closePen();
-      return send('resume');
+    case 'resume': return resume();
+    case 'rehome':
+      state.rehome = false;
+      return bar();
+    case 'release':
+      state.rehome = false;
+      send('release');
+      return draw();
     case 'align': return startAlign();
     case 'abort':
     case 'end':
@@ -487,6 +545,10 @@ function onClick(event) {
   if (target.closest('#ring')) return startAlign();
   if (target.closest('#hint')) return $('#file').click();
   if (target.closest('#home')) return clickHome();
+  if (target.closest('#rehome')) {
+    if (canGrab() && !state.step) state.rehome = true;
+    return draw();
+  }
   const button = target.closest('button');
   if (!button || button.closest('#dlg') || button.closest('#wheel')) return;
   const data = button.dataset;
@@ -592,7 +654,7 @@ function onInput(event) {
 function onKey(event) {
   if (event.key === 'Escape') {
     closePen();
-    if (state.offer) { state.offer = false; bar(); }
+    if (state.offer || state.rehome) { state.offer = state.rehome = false; bar(); }
   }
   if ($('#dlg').open || event.target.matches?.('input')) return;
   const arrow = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
@@ -739,7 +801,7 @@ async function start() {
     if (saved) {
       restore(saved);
       if (saved.theme === 'dark' || saved.theme === 'sand') document.documentElement.dataset.theme = saved.theme;
-      state.jobRecord = saved.job || null;
+      state.jobInfo = saved.job?.groups ? saved.job : null;
     }
     loaded = true;
   } catch {
