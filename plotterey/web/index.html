@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="sand">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plotterey</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/fonts/fonts.css">
+<link rel="stylesheet" href="/web/style.css">
+<script type="module" src="/web/app.js"></script>
+</head>
+<body>
+<aside>
+ <header><h1>Plotterey</h1><button class="ib" id="theme" title="Light or dark" aria-label="Light or dark"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button></header>
+ <div class="tabs" id="canvas"><button data-c="a4">A4</button><button data-c="a3">A3</button><button data-c="painting">Painting</button></div>
+ <div class="orient"><button class="ib" id="turn" title="Turn on the table" aria-label="Turn on the table"><svg class="i" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-2-4.5M16 3v3.5h-3.5"/></svg></button>
+  <button class="ib paper" data-o="l" title="Landscape" aria-label="Landscape"><svg class="i" viewBox="0 0 20 20"><rect x="3" y="5.5" width="14" height="9.5"/></svg></button><button class="ib paper" data-o="p" title="Portrait" aria-label="Portrait"><svg class="i" viewBox="0 0 20 20"><rect x="5.2" y="3" width="9.5" height="14"/></svg></button><button id="dim" title="Change the size"></button></div>
+ <button id="add"><svg class="i" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg>Add SVG or photo</button>
+ <div id="layers"></div><div id="sigslot"></div>
+</aside>
+<input type="file" id="file" accept=".svg,image/svg+xml,image/jpeg,image/png,image/webp" multiple hidden>
+<div id="wheel" role="dialog" aria-label="Pen" hidden>
+ <div><div id="disc" tabindex="0" role="application" aria-label="Colour wheel, use arrow keys"><div id="shade"></div><div id="knob"></div></div><input type="range" id="val" min="0" max="100" aria-label="Brightness"><input id="hex" maxlength="7" spellcheck="false" aria-label="Colour code"></div>
+ <div><div id="pre"></div><label class="tip" title="Tip width"><input type="range" id="tip" min="0.1" max="5" step="0.1" aria-label="Tip width"><output id="tipo"></output></label><svg id="lift" viewBox="0 0 184 158" role="img" aria-label="Pen height, lifted and drawing"></svg><button id="dip" type="button">Test</button></div></div>
+<main><svg id="scene" role="img" aria-label="The table seen from above"><defs><linearGradient id="x"/></defs><g id="gC"></g><g id="gR"></g><g id="gA"></g><g id="gI" fill="none" stroke-linejoin="round" stroke-linecap="round"></g><g id="gT"></g></svg>
+ <button class="ib" id="eye" title="Show or hide the plotter" aria-label="Show the plotter"><svg class="i" viewBox="0 0 20 20"><path d="M2 5h16M7 2.5v11M5 13.500h4M7 13.500v3"/></svg></button>
+ <div id="pad"></div><div id="status" aria-live="polite"></div><div id="toast" role="status" hidden></div></main>
+<footer><div id="pens"></div><button id="alt">Preview</button><button id="go">Plot</button></footer>
+<dialog id="dlg"><form method="dialog"><div id="ph"><canvas id="pc"></canvas><svg id="ps"></svg></div><div class="sz"><h2 id="dt"></h2>
+ <button type="button" id="cp">Choose a photo</button>
+ <div class="tabs" id="chips"><button type="button" data-z="210,297">A4</button><button type="button" data-z="297,420">A3</button><button type="button" data-z="">Custom</button></div>
+ <div class="wh"><input type="number" id="dw" min="1" max="500" step="0.1" aria-label="Width in cm"><span>×</span><input type="number" id="dh" min="1" max="500" step="0.1" aria-label="Height in cm"><span>cm</span><button type="button" class="ib" id="swap" title="Swap width and height" aria-label="Swap width and height"><svg class="i" viewBox="0 0 20 20"><path d="M4 7h11M12 4l3 3-3 3M16 13H5M8 10l-3 3 3 3"/></svg></button></div>
+ <button type="button" id="fr" title="For photos taken at an angle">Photo at an angle</button><p id="dn"></p><div class="act"><button type="button" id="dx">Cancel</button><button class="ok" type="button" id="dok">Use</button></div></div></form></dialog>
+<svg id="cache" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+<div id="lifthand" role="alertdialog" aria-labelledby="lifttitle" hidden>
+ <h2 id="lifttitle">Lift the pen by hand</h2>
+ <p>The plotter can no longer lift it.</p>
+ <button type="button" id="lifted">Done</button>
+</div>
+</body>
+</html>

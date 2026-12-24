@@ -1,0 +1,761 @@
+// Plotterey in the browser: brings the parts together and follows what the owner does.
+//
+// The browser owns the artwork; the server owns the plotter. For a preview or a plot the browser
+// sends pen passes in machine mm. The server orders and times them, and that plan is what the
+// preview shows and what the plot draws. During a plot the pen follows the server's position.
+
+import {
+  MAX_TILT, clamp, cornerToWorld, distance, intoReach, rotate,
+} from './geometry.js';
+import {
+  addSignature, addSvg, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
+  isPainting, layerById, newCanvas, placement, remember, restore, saveable, scope, selectedLayer, state,
+  strokes, tableFootprint, toMachine, undo,
+} from './layers.js';
+import {
+  connect, loadProject, loadSignature, requestPlan, saveProject, send, server,
+} from './link.js';
+import {
+  CHEVRONS, activeJob, bar, cannotMove, hideToast, icon, minutes, panel, status, time, toast,
+} from './panel.js';
+import { closePen, initPens, onServerState, openPen, setHeight } from './pens.js';
+import { addPhoto, initPhoto, openPaintingDialog } from './photo.js';
+import {
+  canGrab, forgetCachePath, headPosition, positionAt, preparePlan, scene,
+} from './scene.js';
+
+const $ = selector => document.querySelector(selector);
+const round = v => Math.round(v * 1000) / 1000;
+
+function draw() {
+  panel();
+  scene();
+  status();
+  estimate();
+}
+
+// Saving: every change is kept on this computer, a moment later.
+
+let saveTimer = null, loaded = false;
+
+function changed() {
+  draw();
+  scheduleSave();
+}
+
+function scheduleSave() {
+  if (!loaded) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 400);
+}
+
+const project = () => ({
+  version: 1,
+  theme: document.documentElement.dataset.theme,
+  ...saveable(),
+  job: state.jobRecord || null,
+});
+
+async function save(leaving = false) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    await saveProject(project(), { leaving });
+    if (state.saveProblem) { state.saveProblem = null; status(); }
+  } catch (error) {
+    state.saveProblem = error.message === 'Failed to fetch' ? 'Not saved: Plotterey is not running' : error.message;
+    status();
+    saveTimer = setTimeout(save, 5000);
+  }
+}
+
+addEventListener('pagehide', () => { if (saveTimer) save(true); });
+
+// Plans
+
+/** The pen passes of what Preview and Plot would draw, in machine mm. */
+function planRequest() {
+  const groups = groupPasses(scope());
+  return {
+    groups: groups.map(g => g.layers.map(l => l.id)),
+    passes: groups.map(g => ({
+      pen: { tip: g.pen.tip, up: g.pen.up, down: g.pen.down },
+      color: g.pen.color,
+      name: g.layers.map(l => l.name).join(', '),
+      strokes: g.layers.flatMap(strokes).map(line => line.map(p => toMachine(p).map(round))),
+    })),
+  };
+}
+
+const plainPlan = plan => ({
+  id: plan.id, total: plan.total, marks: plan.marks, passes: plan.passes,
+  events: plan.events.map(({ pen, up, pts, t0, t1 }) => ({ pen, up, pts, t0, t1 })),
+});
+
+let estimateTimer = null, estimateKey = null;
+
+/** How long it would take, from the server's plan. */
+function estimate() {
+  clearTimeout(estimateTimer);
+  estimateTimer = setTimeout(async () => {
+    if (state.run || state.step || !server.online || !scope().length) return;
+    const request = planRequest(), key = JSON.stringify(request.passes);
+    if (key === estimateKey) return;
+    estimateKey = key;
+    try {
+      const plan = await requestPlan(request.passes);
+      if (key !== estimateKey) return;
+      const pens = plan.passes.length;
+      state.estimate = `${pens} ${pens > 1 ? 'pens' : 'pen'} · about ${minutes(plan.total)}`;
+      state.planProblem = null;
+    } catch (error) {
+      if (key !== estimateKey) return;
+      estimateKey = null;
+      if (/moving|not running/.test(error.message)) return; // asked again later
+      state.estimate = '';
+      state.planProblem = error.message === 'Nothing to plot' ? null : error.message;
+    }
+    if (!state.run && !state.step) bar();
+  }, 250);
+}
+
+async function withPlan(use) {
+  const request = planRequest();
+  state.waiting = true;
+  bar();
+  try {
+    const plan = await requestPlan(request.passes);
+    use(plan, request.groups);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    state.waiting = false;
+    draw();
+  }
+}
+
+// Preview
+
+function preview() {
+  withPlan((plan, groups) => {
+    state.run = { mode: 'preview', plan: preparePlan(plan), groups, time: 0, playing: false };
+    state.ghost = positionAt(plan.events, 0);
+    play();
+  });
+}
+
+let animation = 0;
+const frame = () => new Promise(requestAnimationFrame);
+
+async function play() {
+  const run = state.run, id = ++animation, end = run.plan.total, speed = Math.max(1, end / 14);
+  if (run.time >= end) run.time = 0;
+  run.playing = true;
+  let last = performance.now();
+  while (run.time < end) {
+    await frame();
+    if (id !== animation || state.run !== run) return;
+    const now = performance.now();
+    run.time = Math.min(end, run.time + Math.min(0.05, (now - last) / 1000) * speed);
+    last = now;
+    state.ghost = positionAt(run.plan.events, run.time);
+    scene();
+    time();
+  }
+  run.playing = false;
+  time();
+  scene();
+}
+
+function stopPreview() {
+  animation++;
+  state.run = null;
+}
+
+// Dry run
+
+const outlines = () => scope().map(l => {
+  const c = corners(l).map(p => intoReach(toMachine(p)).map(round));
+  return [...c, c[0]];
+});
+
+function dryRun() {
+  const reason = cannotMove();
+  if (reason) return toast(reason);
+  if (state.run?.mode === 'preview') stopPreview();
+  const shape = outlines();
+  if (!send('dry_run', { outlines: shape })) return;
+  state.offer = false;
+  state.dryKey = JSON.stringify(shape);
+  state.run = { mode: 'dry', since: performance.now(), seenBusy: false, stopped: false };
+  state.trail = [];
+  state.showPlotter = true;
+  draw();
+}
+
+function stopDryRun() {
+  state.run.stopped = true;
+  send('pause');
+}
+
+function dryRunEnded() {
+  const stopped = state.run.stopped;
+  state.run = null;
+  state.trail = null;
+  if (stopped && server.homed) send('move', { x: server.park[0], y: server.park[1] });
+  draw();
+}
+
+// Plot
+
+function plot(anyway = false) {
+  if (!anyway && isPainting() && !state.aligned && state.dryKey !== JSON.stringify(outlines())) {
+    state.offer = true;
+    return draw();
+  }
+  state.offer = false;
+  if (state.run?.mode === 'preview') stopPreview();
+  withPlan((plan, groups) => {
+    if (!send('plot', { id: plan.id })) throw Error('Plotterey is not running');
+    state.jobRecord = { total: plan.total, groups, plan: plainPlan(plan) };
+    state.run = { mode: 'plot', plan: preparePlan(plan), groups, time: 0, sentAt: performance.now(), started: false };
+    state.liftedByHand = false;
+    closePen();
+    scheduleSave();
+  });
+}
+
+/** Follow the server's job: found after a reload or from another tab, progress, its end. */
+function followJob() {
+  const job = activeJob(), run = state.run;
+  if (job) {
+    if (run?.mode !== 'plot') {
+      if (run?.mode === 'preview') stopPreview();
+      const record = state.jobRecord, same = record && record.total === job.total && record.plan.passes.length === job.passes;
+      state.run = {
+        mode: 'plot', plan: same ? preparePlan(structuredClone(record.plan)) : null, groups: same ? record.groups : null,
+        time: job.t, started: true,
+      };
+      state.step = 0;
+      state.offer = false;
+      closePen();
+      if (!same) findJobRecord(job);
+      panel();
+    }
+    state.run.started = true;
+    state.run.time = job.t;
+    if (!job.lift_by_hand) state.liftedByHand = false;
+  } else if (run?.mode === 'plot' && (run.started || performance.now() - run.sentAt > 5000)) {
+    state.run = null;
+    state.jobRecord = null;
+    scheduleSave();
+    draw();
+  }
+}
+
+/** Another tab may have started the job: its plan is in the saved work. */
+async function findJobRecord(job) {
+  try {
+    const record = (await loadProject())?.job;
+    if (!record || record.total !== job.total || state.run?.mode !== 'plot' || state.run.plan) return;
+    state.jobRecord = record;
+    state.run.plan = preparePlan(structuredClone(record.plan));
+    state.run.groups = record.groups;
+    draw();
+  } catch {
+    // The job is still shown, without its lines.
+  }
+}
+
+// Moving the pen by hand, and alignment
+
+const edgeLength = () => Math.min(tableFootprint()[0], 400);
+const edgePoint = () => intoReach(cornerToWorld([edgeLength(), 0], placement()));
+const liftHeight = () => scope()[0]?.pen.up ?? 10;
+let afterLift = null;
+
+/** Lift the pen, then do something: the pen never travels low over the work. */
+function liftThen(action) {
+  const height = liftHeight();
+  if (server.height != null && server.height >= height) return action();
+  afterLift = { height, action };
+  setHeight(height);
+}
+
+function goTo(point) {
+  state.target = intoReach(point);
+  state.moving = !(server.position && distance(server.position, state.target) < 0.05);
+  liftThen(() => send('move', { x: round(state.target[0]), y: round(state.target[1]) }));
+  draw();
+}
+
+/** A small move that keeps the hover height. */
+function nudgeTo(point) {
+  state.target = intoReach(point);
+  send('move', { x: round(state.target[0]), y: round(state.target[1]) });
+  scene();
+}
+
+function startAlign() {
+  const reason = cannotMove();
+  if (reason) return toast(reason);
+  state.step = 1;
+  state.aligned = false;
+  state.tilt = 0;
+  state.offer = false;
+  state.showPlotter = true;
+  closePen();
+  pads();
+  goTo(cornerToWorld([0, 0], placement()));
+}
+
+const tooTilted = () => toast(`More than ${MAX_TILT}°: straighten the canvas a little`);
+
+function nudge(x, y, step = 1) {
+  if (!state.step || state.moving) return;
+  if (state.step === 1) {
+    state.offset = intoReach([state.offset[0] + x * step, state.offset[1] + y * step]);
+    nudgeTo(state.offset);
+  } else {
+    const tilt = state.tilt + y * step / edgeLength() * 180 / Math.PI;
+    if (Math.abs(tilt) > MAX_TILT) return tooTilted();
+    state.tilt = tilt;
+    nudgeTo(edgePoint());
+  }
+}
+
+function confirmCorner() {
+  if (state.step === 1) {
+    state.step = 2;
+    pads();
+    goTo(edgePoint());
+  } else {
+    state.step = 0;
+    state.aligned = true;
+    state.target = null;
+    liftThen(() => send('move', { x: server.park[0], y: server.park[1] }));
+    changed();
+  }
+}
+
+function cancelAlign() {
+  forgetAlignment();
+  state.moving = false;
+  if (server.homed) liftThen(() => send('move', { x: server.park[0], y: server.park[1] }));
+  draw();
+}
+
+function hover(change) {
+  const now = server.height ?? liftHeight();
+  setHeight(Math.round((now + change) * 2) / 2);
+}
+
+function pads() {
+  const directions = state.step === 1 ? ['0,-1', '-1,0', '1,0', '0,1'] : ['0,-1', '0,1'];
+  $('#pad').innerHTML = directions.map(d => {
+    const [x, y] = d.split(',').map(Number);
+    return `<button data-j="${d}" style="left:${x * 46}px;top:${y * 46}px" aria-label="Nudge">${icon(CHEVRONS[d])}</button>`;
+  }).join('')
+    + `<button class="hover" id="raise" style="top:-30px" title="Raise the pen" aria-label="Raise the pen">${icon('M10 15V5M6 9l4-4 4 4')}</button>`
+    + '<output id="hoverheight"></output>'
+    + `<button class="hover" id="lower" style="top:30px" title="Lower the pen" aria-label="Lower the pen">${icon('M10 5v10M6 11l4 4 4-4')}</button>`
+    + `<button class="yes" id="yes" style="left:88px;top:56px" aria-label="The pen is over the ${state.step === 1 ? 'corner' : 'edge'}">${icon('M4 10.500l4 4 8-9')}</button>`;
+  showHoverHeight();
+}
+
+function showHoverHeight() {
+  const e = $('#hoverheight');
+  if (e) e.textContent = server.height == null ? '' : `${server.height.toFixed(1)} mm`;
+}
+
+function clickHome() {
+  if (!server.connected || server.busy || state.step) return;
+  if (!server.homed) return send('home');
+  if (!canGrab()) return;
+  send('park', { x: 0, y: 0 });
+  liftThen(() => send('move', { x: 0, y: 0 }));
+}
+
+// What the server tells
+
+let last = {}, barKey = '';
+
+function onState() {
+  if (last.homed && !server.homed && (state.aligned || state.step)) {
+    forgetAlignment(); // the position was lost, and with it where the canvas lies
+    state.moving = false;
+    panel();
+  }
+  if (state.moving && server.position && state.target && distance(server.position, state.target) < 0.05) {
+    state.moving = false;
+  }
+  if (afterLift && !server.busy && server.height != null && server.height >= afterLift.height - 1e-9) {
+    const { action } = afterLift;
+    afterLift = null;
+    action();
+  }
+  const run = state.run;
+  if (run?.mode === 'dry') {
+    if (server.busy) run.seenBusy = true;
+    if (server.position) state.trail.push([...server.position]);
+    if (!server.busy && (run.seenBusy || performance.now() - run.since > 2000)) dryRunEnded();
+  }
+  followJob();
+  onServerState();
+  showHoverHeight();
+  last = { ...server };
+  const job = server.job;
+  const key = JSON.stringify([
+    server.online, server.connected, server.homed, server.busy, server.problem, job?.state, job?.pass, job?.error,
+    job?.lift_by_hand, state.run?.mode, state.run?.ending, state.moving, state.step,
+  ]);
+  if (key !== barKey) {
+    barKey = key;
+    bar();
+    if (!state.run && !state.step) estimate();
+  }
+  scene();
+  status();
+  time();
+}
+
+function onError(text) {
+  if (state.run?.mode === 'plot' && !state.run.started) state.run = null;
+  afterLift = null;
+  state.moving = false;
+  toast(text);
+  draw();
+}
+
+function onClosed() {
+  // A new connection may be a new start of the server: the alignment can no longer be trusted.
+  if (state.aligned || state.step) forgetAlignment();
+  state.moving = false;
+  afterLift = null;
+  estimateKey = null;
+  draw();
+}
+
+// Files
+
+async function take(files) {
+  for (const file of files) {
+    try {
+      if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') {
+        const warnings = addSvg(await file.text(), file.name.replace(/\.svg$/i, ''));
+        if (warnings.length) toast(warnings.join('. '));
+      } else {
+        await addPhoto(file);
+      }
+      changed();
+    } catch (error) {
+      toast(error.message === 'path' ? 'This SVG has a damaged path' : error.message);
+    }
+  }
+}
+
+// The two buttons at the bottom
+
+function act(action) {
+  const run = state.run;
+  if (state.waiting) return;
+  switch (action) {
+    case 'preview': return preview();
+    case 'plot': return plot();
+    case 'plot-anyway': return plot(true);
+    case 'dry': return dryRun();
+    case 'done': stopPreview(); return draw();
+    case 'stop': return stopDryRun();
+    case 'cancel': return cancelAlign();
+    case 'pause': return send('pause');
+    case 'resume':
+      closePen();
+      return send('resume');
+    case 'align': return startAlign();
+    case 'abort':
+    case 'end':
+      if (run) run.ending = true;
+      send('abort');
+      return bar();
+  }
+}
+
+// Events
+
+function onClick(event) {
+  const target = event.target;
+  if (target.closest('#ring')) return startAlign();
+  if (target.closest('#hint')) return $('#file').click();
+  if (target.closest('#home')) return clickHome();
+  const button = target.closest('button');
+  if (!button || button.closest('#dlg') || button.closest('#wheel')) return;
+  const data = button.dataset;
+  if (button.closest('footer') && (button.id === 'go' || button.id === 'alt')) return act(data.act);
+  if (data.pick) return openPen(button);
+  if ('sc' in data) {
+    if (!data.sc) state.selected = null;
+    return changed();
+  }
+  if (data.j) return nudge(...data.j.split(',').map(Number));
+  switch (button.id) {
+    case 'yes': return confirmCorner();
+    case 'raise': return hover(0.5);
+    case 'lower': return hover(-0.5);
+    case 'lifted':
+      state.liftedByHand = true;
+      return status();
+    case 'undo':
+      if (undo()) { hideToast(); changed(); }
+      return;
+    case 'add': return $('#file').click();
+    case 'photo':
+    case 'dim': return openPaintingDialog();
+    case 'phdel':
+      Object.assign(state.painting, { url: null, image: null, source: null, photo: null, shown: null });
+      break;
+    case 'pheye':
+      state.painting.hide = !state.painting.hide;
+      break;
+    case 'turn':
+      state.turn = (state.turn + 90) % 360;
+      forgetAlignment();
+      break;
+    case 'eye':
+      if (state.step) cancelAlign();
+      if (state.run?.mode === 'dry') return;
+      state.showPlotter = !state.showPlotter;
+      break;
+    case 'theme': {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'sand' : 'dark';
+      break;
+    }
+    case 'play': {
+      const run = state.run;
+      if (run.playing) { animation++; run.playing = false; } else play();
+      time();
+      scene();
+      return;
+    }
+    default:
+      if (data.c) {
+        if (data.c === 'painting' && !state.painting) return openPaintingDialog(true);
+        state.canvas = data.c;
+        newCanvas();
+      } else if (data.o) {
+        state.orientation = data.o;
+        newCanvas();
+      } else if (data.hide) {
+        const layer = layerById(data.hide);
+        layer.hide = !layer.hide;
+      } else if (data.sel) {
+        state.selected = state.selected == data.sel ? null : +data.sel;
+      } else if ('fill' in data) {
+        remember();
+        selectedLayer().fill = !!data.fill;
+      } else if ('copy' in data) {
+        copyLayer(selectedLayer());
+      } else if ('del' in data) {
+        const layer = selectedLayer();
+        deleteLayer(layer);
+        forgetCachePath(layer.id);
+        toast(`${layer.name} deleted`, true);
+      } else return;
+  }
+  changed();
+}
+
+function onInput(event) {
+  const t = event.target, layer = selectedLayer();
+  if (t.closest('#wheel') || t.closest('#dlg')) return;
+  if (t.id === 'seek') {
+    const run = state.run;
+    animation++;
+    run.playing = false;
+    run.time = t.value / 1000 * run.plan.total;
+    state.ghost = positionAt(run.plan.events, run.time);
+    scene();
+    time();
+    return;
+  }
+  if (!layer || !('w' in t.dataset || 'r' in t.dataset) || t.value === '') return;
+  const kind = 'w' in t.dataset ? 'w' : 'r';
+  if (kind === 'w') layer.at.scale = Math.max(1, +t.value) / layer.geo.w;
+  else layer.at.angle = +t.value;
+  t.closest('label').querySelectorAll(`[data-${kind}]`).forEach(o => { if (o !== t) o.value = Math.round(t.value); });
+  scene();
+  bar();
+  estimate();
+  scheduleSave();
+}
+
+function onKey(event) {
+  if (event.key === 'Escape') {
+    closePen();
+    if (state.offer) { state.offer = false; bar(); }
+  }
+  if ($('#dlg').open || event.target.matches?.('input')) return;
+  const arrow = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+  const step = event.shiftKey ? 10 : 1, command = event.ctrlKey || event.metaKey, layer = selectedLayer();
+  if (state.step) {
+    if (arrow) {
+      event.preventDefault();
+      if (state.step === 1 || arrow[1]) nudge(...arrow, event.shiftKey ? 0.2 : 1);
+    }
+    return;
+  }
+  if (state.run) return;
+  if (command && event.key === 'z') {
+    event.preventDefault();
+    if (undo()) { hideToast(); changed(); }
+    return;
+  }
+  if (!layer) return;
+  if (arrow) {
+    event.preventDefault();
+    if (!event.repeat) remember();
+    const v = state.showPlotter ? rotate(arrow, -state.turn) : arrow;
+    layer.at.x += v[0] * step;
+    layer.at.y += v[1] * step;
+    changed();
+  } else if ((event.key === 'Delete' || event.key === 'Backspace') && !layer.sign) {
+    deleteLayer(layer);
+    forgetCachePath(layer.id);
+    toast(`${layer.name} deleted`, true);
+    changed();
+  } else if (command && (event.key === 'd' || event.key === 'v')) {
+    event.preventDefault();
+    copyLayer(layer);
+    changed();
+  }
+}
+
+// Dragging on the table: layers, their size, and the pen itself.
+
+const pointIn = (event, selector = '#scene') => {
+  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform($(selector).getScreenCTM().inverse());
+  return [p.x, p.y];
+};
+let grab = null, drag = null, resize = null, lastMove = 0, warnedTilt = false;
+
+function dragPen(event) {
+  const p = pointIn(event);
+  let point = intoReach([p[0] - grab[0], p[1] - grab[1]]);
+  if (state.step === 1) state.offset = point;
+  if (state.step === 2) {
+    const tilt = Math.atan2(point[1] - state.offset[1], edgeLength()) * 180 / Math.PI;
+    if (Math.abs(tilt) > MAX_TILT && !warnedTilt) { warnedTilt = true; tooTilted(); }
+    state.tilt = clamp(tilt, -MAX_TILT, MAX_TILT);
+    point = edgePoint();
+  }
+  state.dragging = point;
+  if (state.step) state.target = point;
+  const now = performance.now();
+  if (now - lastMove > 80) {
+    lastMove = now;
+    send('move', { x: round(point[0]), y: round(point[1]) });
+  }
+  scene();
+}
+
+function initTable() {
+  const table = $('#scene');
+  table.addEventListener('pointerdown', event => {
+    const g = event.target.closest('[data-l]');
+    if (event.target.closest('#head') && canGrab()) {
+      const p = pointIn(event), head = headPosition();
+      grab = [p[0] - head[0], p[1] - head[1]];
+      warnedTilt = false;
+    } else if (g && !state.run && !state.step) {
+      remember();
+      const layer = layerById(g.dataset.l), p = pointIn(event, '#gA');
+      if ('h' in event.target.dataset) resize = { layer, scale: layer.at.scale, from: distance(p, [layer.at.x, layer.at.y]) };
+      else drag = { layer, from: [p[0] - layer.at.x, p[1] - layer.at.y] };
+      if (state.selected != layer.id) { state.selected = layer.id; draw(); }
+    } else {
+      if (!event.target.closest('#ring,#home,#hint') && state.selected && !state.run && !state.step) {
+        state.selected = null;
+        draw();
+      }
+      return;
+    }
+    table.setPointerCapture(event.pointerId);
+  });
+  table.addEventListener('pointermove', event => {
+    if (grab) dragPen(event);
+    else if (drag) {
+      const p = pointIn(event, '#gA');
+      drag.layer.at.x = p[0] - drag.from[0];
+      drag.layer.at.y = p[1] - drag.from[1];
+      scene();
+    } else if (resize) {
+      const p = pointIn(event, '#gA'), layer = resize.layer;
+      layer.at.scale = clamp(resize.scale * distance(p, [layer.at.x, layer.at.y]) / resize.from, 1 / layer.geo.w, 50);
+      scene();
+    }
+  });
+  table.addEventListener('pointerup', () => {
+    if (grab && state.dragging) {
+      const [x, y] = state.dragging.map(round);
+      send('move', { x, y });
+      if (!state.step) send('park', { x, y }); // where the pen was left is where it rests
+      state.dragging = null;
+    }
+    if (drag || resize) changed();
+    grab = drag = resize = null;
+  });
+}
+
+function init() {
+  document.addEventListener('click', onClick);
+  document.addEventListener('input', onInput);
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('pointerdown', event => {
+    if (event.target.matches?.('.ctl input')) remember();
+    if (!event.target.closest('#wheel,[data-pick]')) closePen();
+  });
+  $('#file').addEventListener('change', event => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    take(files);
+  });
+  document.addEventListener('dragover', event => { event.preventDefault(); $('main').classList.add('drop'); });
+  document.addEventListener('dragleave', event => { if (!event.relatedTarget) $('main').classList.remove('drop'); });
+  document.addEventListener('drop', event => {
+    event.preventDefault();
+    $('main').classList.remove('drop');
+    if (!state.run && !state.step) take([...event.dataTransfer.files]);
+  });
+  addEventListener('resize', scene);
+  initTable();
+  initPens({ changed: scheduleSave, kept: scheduleSave });
+  initPhoto({ changed, failed: text => { state.photoProblem = text; status(); }, chooseFile: () => $('#file').click() });
+}
+
+async function start() {
+  init();
+  try {
+    const saved = await loadProject();
+    if (saved) {
+      restore(saved);
+      if (saved.theme === 'dark' || saved.theme === 'sand') document.documentElement.dataset.theme = saved.theme;
+      state.jobRecord = saved.job || null;
+    }
+    loaded = true;
+  } catch {
+    // Never overwrite saved work that could not be read.
+    state.saveProblem = 'The saved work could not be read, so nothing is saved';
+  }
+  try {
+    const signature = await loadSignature();
+    if (signature) addSignature(signature);
+    else dropMissingSignature();
+  } catch (error) {
+    dropMissingSignature();
+    toast(error.message);
+  }
+  draw();
+  connect({ state: onState, error: onError, closed: onClosed });
+}
+
+start();

@@ -1,0 +1,215 @@
+// The side panel, the bar at the bottom, short messages, and what the plotter is doing.
+
+import { escapeHtml } from './geometry.js';
+import {
+  isPainting, layerById, outOfReach, overTheEdge, scope, size, state, visibleLayers,
+} from './layers.js';
+import { server } from './link.js';
+import { shortNumber } from './photo.js';
+import { needsHome } from './scene.js';
+
+const $ = selector => document.querySelector(selector);
+const $$ = selector => [...document.querySelectorAll(selector)];
+
+const icon = (d, extra = '') => `<svg class="i" viewBox="0 0 20 20" ${extra}><path d="${d}"/></svg>`;
+export const CHEVRONS = { '0,-1': 'M5 12l5-5 5 5', '0,1': 'M5 8l5 5 5-5', '-1,0': 'M12 5l-5 5 5 5', '1,0': 'M8 5l5 5-5 5' };
+export { icon };
+const eye = hidden => `<svg class="i" viewBox="0 0 20 20"><path d="M2.5 10S5.500 5 10 5s7.500 5 7.500 5-3 5-7.500 5-7.500-5-7.500-5z"/>${hidden ? '<path d="M4 16L16 4"/>' : '<circle cx="10" cy="10" r="2"/>'}</svg>`;
+const COPY = icon('M7 7h9v9H7zM4 13V4h9');
+const BIN = icon('M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10');
+const PLAY = '<path d="M6.500 4l9 6-9 6z" fill="currentColor"/>';
+const HOLD = '<path d="M7 4.500v11M13 4.500v11"/>';
+export const HOME_HINT = 'Slide the arm to the back-left corner, then click Home';
+
+export const minutes = t => {
+  t = Math.max(0, Math.round(t));
+  return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+};
+
+// Messages
+
+let toastTimer;
+export function toast(text, withUndo = false) {
+  const e = $('#toast');
+  e.innerHTML = `<span>${escapeHtml(text)}</span>${withUndo ? '<button id="undo">Undo</button>' : ''}`;
+  e.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { e.hidden = true; }, 7000);
+}
+export const hideToast = () => { $('#toast').hidden = true; };
+
+/** Small quiet words in the corner of the table: simulated plotter, no plotter, not saved. */
+export function status() {
+  const words = [];
+  if (!server.online) words.push('<span class="bad">Plotterey is not running</span>');
+  else if (server.simulated) words.push('<span>Simulated</span>');
+  else if (!server.connected) words.push(`<span${server.problem ? ' class="bad"' : ''}>${escapeHtml(server.problem || 'No plotter')}</span>`);
+  const problem = state.saveProblem || state.photoProblem; // a photo that could not be kept stays shown
+  if (problem) words.push(`<span class="bad" title="${escapeHtml(problem)}">Not saved</span>`);
+  const html = words.join('');
+  const e = $('#status');
+  if (e.html !== html) { e.html = html; e.innerHTML = html; }
+  const job = server.job;
+  $('#lifthand').hidden = !(job?.lift_by_hand && state.run?.mode === 'plot' && !state.liftedByHand);
+}
+
+// Side panel
+
+function row(layer) {
+  const chosen = state.selected == layer.id, width = layer.geo.w * layer.at.scale, name = escapeHtml(layer.name);
+  const header = `<div class="lh"><button class="sw" data-pick="${layer.id}" title="Pen" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button><button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
+  if (!chosen) return `<div class="layer ${layer.hide ? 'off' : ''}">${header}</div>`;
+  const fill = layer.geo.shapes.length
+    ? `<button data-fill="" aria-pressed="${!layer.fill}">Hollow</button><button data-fill="1" aria-pressed="${layer.fill}">Filled</button>` : '';
+  const remove = layer.sign ? '' : `<button class="ib" data-del title="Delete" aria-label="Delete layer" style="margin-left:0">${BIN}</button>`;
+  return `<div class="layer ${layer.hide ? 'off' : ''}">${header}<div class="ctl">`
+    + `<label title="Width">${icon('M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3')}<input type="range" data-w min="5" max="${Math.ceil(Math.max(size()[0], width))}" value="${width}" aria-label="Width"><input class="num" type="number" data-w min="1" step="1" value="${Math.round(width)}" aria-label="Width in mm">mm</label>`
+    + `<label title="Tilt">${icon('M3 16h14M3 16L14 5M11 16a8 8 0 0 0-2.300-5.700')}<input type="range" data-r min="-180" max="180" value="${layer.at.angle}" aria-label="Tilt"><input class="num" type="number" data-r value="${Math.round(layer.at.angle)}" aria-label="Tilt in degrees">°</label>`
+    + `<div class="fill">${fill}<button class="ib" data-copy title="Copy" aria-label="Copy layer" style="margin-left:auto">${COPY}</button>${remove}</div></div></div>`;
+}
+
+function photoRow(p) {
+  return `<div class="layer ${p.hide ? 'off' : ''}"><div class="lh" style="grid-template-columns:20px 1fr 30px 36px"><span class="sw" style="background:url(${escapeHtml(p.url)}) center/cover"></span><button class="name" id="photo" title="Adjust size and corners">${escapeHtml(p.name)}</button><button class="ib" id="phdel" style="width:30px" title="Remove photo" aria-label="Remove photo">${BIN}</button><button class="ib" id="pheye" aria-label="${p.hide ? 'Show' : 'Hide'} photo">${eye(p.hide)}</button></div></div>`;
+}
+
+export function panel() {
+  const [w, h] = size();
+  const root = document.documentElement;
+  root.style.colorScheme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+  $$('#canvas button').forEach(e => e.setAttribute('aria-pressed', e.dataset.c === state.canvas));
+  $$('[data-o]').forEach(e => {
+    e.setAttribute('aria-pressed', e.dataset.o === state.orientation);
+    e.style.display = isPainting() ? 'none' : '';
+  });
+  $('#eye').setAttribute('aria-pressed', state.showPlotter);
+  $('#dim').textContent = `${shortNumber(w / 10)} × ${shortNumber(h / 10)} cm`;
+  const p = isPainting() && state.painting?.url ? state.painting : null;
+  $('#layers').innerHTML = state.layers.filter(l => !l.sign).map(row).join('') + (p ? photoRow(p) : '');
+  $('#sigslot').innerHTML = state.layers.filter(l => l.sign).map(row).join('');
+  bar();
+}
+
+// The bar
+
+/** The job the server is working on, if any. */
+export function activeJob() {
+  const job = server.job;
+  return job && ['plotting', 'paused', 'swapping', 'error'].includes(job.state) ? job : null;
+}
+
+/** Why the plotter cannot move now, or '' when it can. */
+export function cannotMove() {
+  if (!server.online) return 'Plotterey is not running';
+  if (!server.connected) return 'Connect the plotter';
+  if (!server.homed) return 'Set Home first';
+  if (server.busy) return 'The plotter is moving';
+  return '';
+}
+
+/** The swatch and names of the pen the job is on now. */
+function jobPen(job) {
+  const run = state.run, plan = run?.plan, pass = plan?.passes[job.pass];
+  const ids = run?.groups?.[job.pass] || [], layer = ids.map(layerById).find(Boolean);
+  const color = pass?.color || job.color || 'var(--soft)', name = escapeHtml(pass?.name || job.name || '');
+  const swatch = layer
+    ? `<button class="sw" data-pick="${layer.id}" title="Pen" aria-label="Adjust this pen" style="background:${color}"></button>`
+    : `<span class="sw" style="background:${color}"></span>`;
+  return `${swatch}<span id="say">${name}</span>`;
+}
+
+export function bar() {
+  const chosen = scope(), wrong = outOfReach().filter(l => chosen.includes(l)), count = chosen.length;
+  const go = $('#go'), alt = $('#alt'), left = $('#pens'), run = state.run, job = activeJob();
+  const ready = !wrong.length && count > 0;
+  const say = (text, kind = '') => { left.innerHTML = `<span id="say" class="${kind}">${escapeHtml(text)}</span>`; };
+  const clock = '<span id="clock"></span>';
+  const reason = cannotMove();
+  for (const e of ['#layers', '#sigslot', '#canvas', '.orient', '#add']) $(e).inert = !!(run || state.step);
+  const set = (altText, goText, altOn = true, goOn = true, altAction = '', goAction = '') => {
+    alt.textContent = altText;
+    alt.style.visibility = altText ? 'visible' : 'hidden';
+    alt.disabled = !altOn;
+    alt.dataset.act = altAction;
+    go.textContent = goText;
+    go.disabled = !goOn;
+    go.dataset.act = goAction;
+    alt.title = '';
+    go.title = '';
+  };
+  left.style.gap = '12px';
+
+  if (state.step) {
+    set('', 'Cancel', false, true, '', 'cancel');
+    say(state.step === 1 ? 'Hover over the corner' : 'Hover over the edge');
+  } else if (run?.mode === 'preview') {
+    set('Dry run', 'Done', !reason, true, 'dry', 'done');
+    alt.title = reason || 'The real pen travels around the drawing without touching it';
+    left.innerHTML = `<button class="ib" id="play" aria-label="Play or pause"><svg class="i" viewBox="0 0 20 20"></svg></button><input type="range" id="seek" min="0" max="1000" aria-label="Preview position">${clock}`;
+  } else if (run?.mode === 'dry') {
+    set('', 'Stop', false, true, '', 'stop');
+    say('Pen lifted, nothing is drawn');
+  } else if (run?.mode === 'plot') {
+    plotBar(job, set, say, clock);
+  } else if (state.offer) {
+    set('Dry run', 'Plot anyway', !reason, !reason, 'dry', 'plot-anyway');
+    say('Not aligned yet');
+  } else {
+    set('Preview', 'Plot', count > 0, ready && !reason, 'preview', 'plot');
+    go.title = reason;
+    const out = overTheEdge(chosen), layers = visibleLayers();
+    const tabs = layers.length > 1
+      ? `<div class="scope">${chosen.length === 1 && state.selected
+        ? `<button data-sc="1" aria-pressed="true">${escapeHtml(chosen[0].name)}</button><button data-sc="" aria-pressed="false">All</button>`
+        : '<button data-sc="" aria-pressed="true">All</button>'}</div>` : '';
+    if (!count) say(needsHome() ? HOME_HINT : '');
+    else if (wrong.length) left.innerHTML = tabs + `<span id="say" class="bad">${escapeHtml(wrong[0].name)} is out of reach</span>`;
+    else if (state.planProblem) left.innerHTML = tabs + `<span id="say" class="bad">${escapeHtml(state.planProblem)}</span>`;
+    else if (needsHome()) left.innerHTML = tabs + `<span id="say">${HOME_HINT}</span>`;
+    else if (out) left.innerHTML = tabs + `<span id="say">${escapeHtml(out.name)} runs over the edge</span>`;
+    else left.innerHTML = tabs + `<span id="est" style="color:var(--soft)">${escapeHtml(state.estimate || '')}</span>`;
+  }
+  time();
+}
+
+function plotBar(job, set, say, clock) {
+  const left = $('#pens'), run = state.run;
+  if (!job) {
+    // Sent, not started yet, or ending.
+    set('Abort', 'Pause', false, false, 'abort', 'pause');
+    left.innerHTML = clock;
+    return;
+  }
+  const ending = run.ending;
+  if (job.state === 'error') {
+    const reason = !server.connected ? 'Connect the plotter' : !server.homed ? 'Set Home first' : '';
+    if (!reason && isPainting() && !state.aligned) set('End', 'Align', !ending, !ending, 'end', 'align');
+    else set('End', 'Continue', !ending, !reason && !ending, 'end', 'resume');
+    $('#go').title = reason;
+    if (server.connected && !server.homed) say(HOME_HINT);
+    else say(job.error || 'Something went wrong', 'bad');
+  } else if (job.state === 'swapping') {
+    set('Abort', 'Continue', !ending, !ending, 'abort', 'resume');
+    left.innerHTML = '<span id="say">Swap the pen</span>' + jobPen(job);
+  } else if (job.state === 'paused') {
+    set('Abort', 'Continue', !ending, !ending, 'abort', 'resume');
+    left.innerHTML = '<span id="say">Paused</span>' + clock;
+  } else {
+    set('Abort', 'Pause', !ending, !ending, 'abort', 'pause');
+    left.innerHTML = jobPen(job) + clock;
+  }
+}
+
+/** The clock and the preview's slider. */
+export function time() {
+  const run = state.run, clock = $('#clock');
+  if (!run || !clock) return;
+  if (run.mode === 'preview') {
+    const total = run.plan.total;
+    clock.textContent = minutes(run.time) + ' / ' + minutes(total);
+    if (document.activeElement !== $('#seek') || run.playing) $('#seek').value = total ? run.time / total * 1000 : 0;
+    $('#play svg').innerHTML = run.playing ? HOLD : PLAY;
+  } else if (run.mode === 'plot') {
+    const job = server.job, total = job?.total ?? run.plan?.total ?? 0, t = job?.t ?? run.time;
+    clock.textContent = minutes(total - t) + ' left';
+  }
+}

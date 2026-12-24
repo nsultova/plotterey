@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+  <!-- Made for the tests: a black square with a diagonal, and a red circle. Outlines only. -->
+  <path d="M100 60h40v40h-40z M100 60L140 100" fill="none" stroke="#000" stroke-width="0.4"/>
+  <circle cx="200" cy="100" r="15" fill="none" stroke="#c00000" stroke-width="0.4"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="160mm" height="120mm" viewBox="0 0 160 120">
+  <!-- Made for the tests: basic shapes, a reused symbol, a filled shape, text and a script to remove. -->
+  <script>window.leaked = true</script>
+  <defs><path id="wave" d="M0 0q10-10 20 0t20 0"/></defs>
+  <rect x="10" y="10" width="60" height="40" rx="6" fill="none" stroke="#1b4d8c"/>
+  <ellipse cx="110" cy="30" rx="30" ry="18" fill="#e0b040" stroke="none"/>
+  <polyline points="10,70 40,100 70,70 100,100" fill="none" stroke="#1b4d8c"/>
+  <use xlink:href="#wave" x="100" y="90" stroke="#1b4d8c" fill="none"/>
+  <text x="10" y="115">Words are skipped</text>
+</svg>
