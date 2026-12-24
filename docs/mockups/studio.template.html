@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="sand"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plotterey mockup 2</title>
+<style>
+:root{--bg:#e6dfd3;--panel:#f3eee5;--line:#d5ccbc;--ink:#2a2621;--soft:#6f675b;--accent:#35546f;--paper:#fffdf8;--bad:#a03a2a;
+ --rail:#cbc2b2;--rail2:#b4aa98;--body:#3b362f;--arm:#ddd5c7;--shadow:.13;--serif:"Newsreader","EB Garamond","Source Serif 4","Libertinus Serif","Noto Serif",Georgia,serif;--sans:"Inter","Source Sans 3","Noto Sans",system-ui,sans-serif}
+[data-theme=dark]{--bg:#1c1a18;--panel:#242120;--line:#3a3632;--ink:#ece5d9;--soft:#a59c8e;--accent:#a3bdd4;--paper:#f6f1e7;--bad:#e58a78;--rail:#4b4640;--rail2:#5d5750;--body:#5f574d;--arm:#69625a;--shadow:.45}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;display:grid;grid-template:minmax(0,1fr) 68px/264px minmax(0,1fr);overflow:hidden;font:13.5px/1.4 var(--sans);color:var(--ink);background:var(--bg)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;display:block}
+.ib{width:36px;height:36px;display:grid;place-items:center;border-radius:50%;color:var(--soft)}.ib:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,transparent)}.ib[aria-pressed=true]{color:var(--ink)}
+aside{grid-row:1/3;background:var(--panel);border-right:1px solid var(--line);padding:20px 22px;overflow-y:auto;scrollbar-width:thin;scrollbar-gutter:stable}
+header{display:flex;justify-content:space-between;align-items:center;margin:-6px -8px 14px 0}h1{font:400 25px/1.1 var(--serif);margin:0;letter-spacing:-.01em}
+.tabs{display:flex;gap:18px;border-bottom:1px solid var(--line)}.tabs button{padding:6px 0 9px;color:var(--soft);border-bottom:1.5px solid transparent;margin-bottom:-1px}.tabs button:hover{color:var(--ink)}.tabs [aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
+.orient{display:flex;gap:2px;margin:8px 0 12px -8px;align-items:center;height:36px}.orient span{margin-left:auto;color:var(--soft);font-variant-numeric:tabular-nums}
+.layer{border-top:1px solid var(--line)}.layer:last-child{border-bottom:1px solid var(--line)}
+.lh{display:grid;grid-template-columns:20px 1fr 36px;gap:12px;align-items:center;height:48px;margin-right:-8px}
+.lh .name{text-align:left;height:100%;font:400 16.5px/1 var(--serif)}.off .name,.off .sw{opacity:.4}
+.sw{width:20px;height:20px;border-radius:50%;position:relative;overflow:hidden;display:block;box-shadow:inset 0 0 0 1px rgba(128,120,105,.35)}.sw input{position:absolute;inset:-8px;width:40px;height:40px;opacity:0;cursor:pointer}
+.sw:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.ctl{padding:0 0 14px 32px;display:grid;gap:8px}.ctl label{display:grid;grid-template-columns:20px 1fr 54px;gap:8px;align-items:center;color:var(--soft)}.ctl output{white-space:nowrap;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{appearance:none;width:100%;height:16px;background:linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat;margin:0}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:var(--ink)}input[type=range]::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:var(--ink)}
+.fill{display:flex;gap:16px;padding-left:28px}.fill button{color:var(--soft);padding:2px 0;border-bottom:1px solid transparent}.fill [aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
+main{position:relative;overflow:hidden}#scene{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}#scene text{font-family:var(--sans)}
+#eye{position:absolute;top:14px;right:16px}
+#pad{position:absolute;width:0;height:0;display:none}#pad button{position:absolute;width:38px;height:38px;margin:-19px;border-radius:50%;background:var(--panel);display:grid;place-items:center;box-shadow:0 1px 5px rgba(0,0,0,.22)}#pad button:hover{background:var(--paper);color:#2a2621}
+#pad .yes{background:var(--ink);color:var(--panel);width:46px;height:46px;margin:-23px}#pad .yes:hover{background:var(--accent);color:var(--panel)}
+footer{background:var(--panel);border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto 124px;gap:14px;align-items:center;padding:0 20px 0 26px}
+#pens{display:flex;align-items:center;white-space:nowrap}.pen{display:flex;gap:9px;align-items:center;transition:opacity .2s}.pen.no{opacity:.25}.pen i{width:11px;height:11px;border-radius:50%;outline:1px solid transparent;outline-offset:3px}.pen.now i{outline-color:var(--ink)}
+.pen:not(:last-child)::after{content:"";width:26px;height:1px;background:var(--line);margin:0 13px 0 4px}
+#say{font:400 18px/1.2 var(--serif)}#say.bad{color:var(--bad)}
+#go{height:40px;border-radius:20px;background:var(--ink);color:var(--panel);font-weight:500}#go:hover{background:var(--accent)}#go:disabled{opacity:.3;cursor:default;background:var(--ink)}
+#sig,.ring{cursor:grab}.ring{cursor:pointer}
+@media (prefers-reduced-motion:no-preference){.pulse{animation:p 1.8s ease-in-out infinite}@keyframes p{50%{opacity:.25}}}
+</style></head><body>
+<aside>
+ <header><h1>Plotterey</h1><button class="ib" id="theme" title="Light or dark" aria-label="Light or dark"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button></header>
+ <div class="tabs" id="canvas"><button data-c="a4">A4</button><button data-c="a3">A3</button><button data-c="painting">Painting</button></div>
+ <div class="orient"><button class="ib" id="turn" title="Turn on the table" aria-label="Turn on the table"><svg class="i" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-2-4.5M16 3v3.5h-3.5"/></svg></button>
+  <button class="ib paper" data-o="l" title="Landscape" aria-label="Landscape"><svg class="i" viewBox="0 0 20 20"><rect x="3" y="5.5" width="14" height="9.5"/></svg></button><button class="ib paper" data-o="p" title="Portrait" aria-label="Portrait"><svg class="i" viewBox="0 0 20 20"><rect x="5.2" y="3" width="9.5" height="14"/></svg></button><span id="dim"></span></div>
+ <div id="layers"></div>
+</aside>
+<main><svg id="scene" role="img" aria-label="The table seen from above"></svg>
+ <button class="ib" id="eye" title="Show or hide the plotter" aria-label="Show the plotter"><svg class="i" viewBox="0 0 20 20"><path d="M2 5h16M7 2.500v11M5 13.500h4M7 13.500v3"/></svg></button>
+ <div id="pad"></div></main>
+<footer><div id="pens"></div><button class="ib" id="trace" title="Trace in the air" aria-label="Trace in the air"><svg class="i" viewBox="0 0 20 20"><rect x="3" y="5" width="14" height="10" stroke-dasharray="2.500 2.500"/></svg></button><button id="go">Plot</button></footer>
+<svg width="0" height="0" style="position:absolute"><defs><g id="sigsrc">__SIG__</g></defs></svg>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],RX=430,RY=297,N={sig:'Signature',a:'Dark waves',b:'Red waves',photo:'Evening'};
+const S={c:'a4',o:'l',turn:0,plotter:true,head:[0,0],off:[0,0],tilt:0,aligned:false,step:0,hide:{},sel:'sig',col:{sig:'#26345f',a:'#2b2a27',b:'#b5472f'},style:'outline',plot:null,trail:null,
+ sig:{a4:{w:62,r:0},a3:{w:80,r:0},painting:{w:120,r:0}}};
+const pt=()=>S.c=='painting',size=()=>pt()?[600,800]:(d=>S.o=='l'?d:[d[1],d[0]])(S.c=='a4'?[297,210]:[420,297]);
+const foot=()=>{const[w,h]=size();return S.turn%180?[h,w]:[w,h]},rad=a=>a*Math.PI/180,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const rot=([x,y],a)=>{const t=rad(a);return[x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]};
+const f2w=p=>{const q=rot(p,S.tilt);return[q[0]+S.off[0],q[1]+S.off[1]]};
+const toWorld=([x,y])=>{const[w,h]=size();return f2w({0:[x,y],90:[h-y,x],180:[w-x,h-y],270:[y,w-x]}[S.turn])};
+const ctf=()=>{const[w,h]=size();return`translate(${S.off}) rotate(${S.tilt}) `+{0:'',90:`translate(${h},0) rotate(90)`,180:`translate(${w},${h}) rotate(180)`,270:`translate(0,${w}) rotate(270)`}[S.turn]};
+let sb;function box(){if(!sb){const u=document.createElementNS('http://www.w3.org/2000/svg','use');u.setAttribute('href','#sigsrc');$('#scene').append(u);sb=u.getBBox();u.remove()}return sb}
+const sigH=()=>S.sig[S.c].w*box().height/box().width;
+function place(){const[w,h]=size(),s=S.sig[S.c],m=pt()?34:16;s.x=w-s.w-m;s.y=h-sigH()-m}
+const sigC=()=>{const s=S.sig[S.c],h=sigH();return[[-1,-1],[1,-1],[1,1],[-1,1]].map(p=>{const q=rot([p[0]*s.w/2,p[1]*h/2],s.r);return[q[0]+s.x+s.w/2,q[1]+s.y+h/2]})};
+const wave=k=>{const[w,h]=size(),o=[];for(let i=0;i<26;i++){if((i%3==0)!=(k=='b'))continue;const l=[];for(let x=0;x<=1.001;x+=.02)l.push([w*(.1+.8*x),h*(.14+i*.022+.05*Math.sin(x*7+i*.16)*Math.sin(x*3.1))]);o.push(l)}return o};
+const outline=k=>{if(k=='sig')return sigC();const p=wave(k).flat(),x=p.map(q=>q[0]),y=p.map(q=>q[1]),a=Math.min(...x),b=Math.max(...x),c=Math.min(...y),d=Math.max(...y);return[[a,c],[b,c],[b,d],[a,d]]};
+const pens=()=>pt()?['sig']:['a','b','sig'],live=()=>pens().filter(k=>!S.hide[k]);
+const bad=()=>live().filter(k=>!outline(k).map(toWorld).every(([x,y])=>x>=-.5&&y>=-.5&&x<=RX+.5&&y<=RY+.5));
+function prog(k){if(!S.plot)return 1;const l=live(),i=l.indexOf(k);return i<S.plot.i?1:i==S.plot.i&&S.plot.run?S.plot.p:i==S.plot.i&&!S.plot.run?0:0}
+let U=1;
+function machine(){const[x,y]=S.head;return`<g pointer-events="none"><rect x="-60" y="-108" width="592" height="36" rx="2" fill="var(--rail)"/><path d="M-60-96H530M-60-84H530" stroke="var(--rail2)" stroke-width="1.2"/>
+ <rect x="-122" y="-124" width="66" height="68" rx="5" fill="var(--body)"/><rect x="528" y="-116" width="30" height="52" rx="4" fill="var(--body)"/><text x="-89" y="-86" text-anchor="middle" font-size="${Math.max(12,11*U)}" fill="#e9e1d3">Home</text>
+ <g transform="translate(${x},0)"><rect x="-28" y="-120" width="56" height="60" rx="5" fill="var(--body)"/><rect x="-8" y="${y-392}" width="16" height="370" rx="2" fill="var(--arm)" stroke="var(--rail2)" stroke-width=".8"/><rect x="-28" y="-100" width="56" height="20" fill="var(--body)"/>
+ <g transform="translate(0,${y})"><rect x="-11" y="-32" width="22" height="20" rx="3" fill="var(--body)"/><path d="M-3.500-12h7L0 0z" fill="var(--accent)"/></g></g></g>`}
+function art(k){const g=prog(k),ghost=g<1?.13:1,c=S.col[k];if(S.hide[k])return'';
+ if(k!='sig'){const L=wave(k),n=L.length*g,d=(l,t=1)=>'M'+l.slice(0,Math.max(1,Math.ceil(l.length*t))).map(p=>p.map(v=>v.toFixed(1)).join(' ')).join('L'),P=(q,o)=>`<path d="${q}" fill="none" stroke="${c}" stroke-width=".7" opacity="${o}"/>`;
+  return`<g data-l="${k}">`+P(L.map(l=>d(l)).join(''),ghost)+(g>0&&g<1?P(L.slice(0,Math.ceil(n)).map((l,i)=>d(l,Math.min(1,n-i))).join(''),1):'')+'</g>'}
+ const s=S.sig[S.c],b=box(),z=s.w/b.width,u=o=>`<use href="#sigsrc" opacity="${o}" fill="${S.style=='fill'?c:'none'}" stroke="${c}" stroke-width="1"/>`;
+ return`<g id="sig" transform="translate(${s.x+s.w/2},${s.y+sigH()/2}) rotate(${s.r}) scale(${z}) translate(${-b.x-b.width/2},${-b.y-b.height/2})"><rect x="${b.x-6}" y="${b.y-6}" width="${b.width+12}" height="${b.height+12}" fill="transparent" stroke="${bad().includes('sig')?'var(--bad)':'var(--accent)'}" stroke-opacity="${(S.sel=='sig'&&!S.plot&&S.plotter)||bad().includes('sig')?.7:0}" vector-effect="non-scaling-stroke"/>${u(ghost)}${g>0&&g<1?`<clipPath id="pc"><rect x="${b.x}" y="${b.y}" width="${b.width*g}" height="${b.height}"/></clipPath><g clip-path="url(#pc)">${u(1)}</g>`:''}</g>`}
+function scene(){const[w,h]=size(),[fw,fh]=foot(),el=$('#scene'),W=el.clientWidth||900,H=el.clientHeight||500,off0=pt()?14:0;
+ const v=S.plotter?[-140,-172,Math.max(580,fw+off0)+140,Math.max(RY,fh+off0)+172]:[0,0,w,h],m=S.plotter?26:46;
+ U=Math.max(v[2]/(W-2*m),v[3]/(H-2*m));const vw=W*U,vh=H*U;el.setAttribute('viewBox',[v[0]+v[2]/2-vw/2,v[1]+v[3]/2-vh/2,vw,vh]);
+ const t=S.plotter?ctf():'',c=12*U,mk=(x,y,a,b)=>`M${x+a*c} ${y}H${x}V${y+b*c}`,p=(q,...r)=>`<text x="${q[0]}" y="${q[1]}" font-size="${11.5*U}" fill="var(--soft)" text-anchor="middle" ${r.join(' ')}>`;
+ const mid=toWorld([w/2,0]),cen=toWorld([w/2,h/2]),dx=mid[0]-cen[0],dy=mid[1]-cen[1],q=Math.hypot(dx,dy),tp=[mid[0]+dx/q*9*U,mid[1]+dy/q*9*U],ta=Math.atan2(dy,dx)*180/Math.PI+90;
+ const fg=S.step?.35:1,t1=f2w([0,0]),ring=S.plotter&&pt()&&!S.aligned&&!S.step&&!S.plot;
+ el.innerHTML=`<defs><linearGradient id="sky" x1="0" y1="0" x2=".3" y2="1"><stop stop-color="#2b4552"/><stop offset=".55" stop-color="#74898a"/><stop offset=".74" stop-color="#d9ac74"/><stop offset="1" stop-color="#8c4a2c"/></linearGradient><clipPath id="cc"><rect width="${w}" height="${h}"/></clipPath><filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${5*U}"/></filter></defs>
+ <g transform="${t}"><rect width="${w}" height="${h}" y="${3*U}" fill="#000" opacity="var(--shadow)" filter="url(#sh)"/><rect width="${w}" height="${h}" fill="var(--paper)"/>
+ <g opacity="${fg}">${pt()&&!S.hide.photo?`<g clip-path="url(#cc)"><rect width="600" height="800" fill="url(#sky)"/><circle cx="395" cy="300" r="74" fill="#ecd3a2"/><path d="M0 560Q150 470 300 545T600 500V800H0Z" fill="#a9603c"/><path d="M0 660Q200 590 380 660T600 640V800H0Z" fill="#dcbb91"/></g>`:''}</g></g>
+ ${S.plotter?`<path d="${mk(0,0,1,1)+mk(RX,0,-1,1)+mk(RX,RY,-1,-1)+mk(0,RY,1,-1)}" fill="none" stroke="var(--accent)" stroke-width="${1.4*U}"/><rect width="${RX}" height="${RY}" fill="none" stroke="var(--accent)" stroke-opacity=".28" stroke-width="${U}"/>`:''}
+ <g transform="${t}" opacity="${fg}">${['a','b'].filter(()=>!pt()).map(art).join('')}${art('sig')}</g>
+ ${S.plotter?`<path d="M${tp[0]} ${tp[1]}m${-5*U} ${3*U}l${5*U} ${-6*U}l${5*U} ${6*U}z" transform="rotate(${ta} ${tp[0]} ${tp[1]})" fill="var(--soft)"/>`:''}
+ ${S.trail?`<polyline points="${S.trail.join(' ')}" fill="none" stroke="var(--accent)" stroke-width="${1.5*U}" stroke-dasharray="${4*U} ${4*U}"/>`:''}
+ ${S.plotter?machine():''}
+ ${ring?`<g class="ring" id="ring"><circle cx="${t1[0]}" cy="${t1[1]}" r="${20*U}" fill="transparent"/><circle class="pulse" cx="${t1[0]}" cy="${t1[1]}" r="${11*U}" fill="none" stroke="var(--accent)" stroke-width="${2.5*U}"/></g>`:''}
+ ${S.step?`<circle cx="${S.head[0]}" cy="${S.head[1]}" r="${9*U}" fill="none" stroke="var(--accent)" stroke-width="${2*U}"/>`:''}`;
+ const pad=$('#pad');pad.style.display=S.step&&!S.moving?'block':'none';if(S.step){const o=new DOMPoint(...S.head).matrixTransform(el.getScreenCTM()),r=el.getBoundingClientRect();pad.style.left=o.x-r.x+'px';pad.style.top=o.y-r.y+'px'}}
+const chev={'0,-1':'M5 12l5-5 5 5','0,1':'M5 8l5 5 5-5','-1,0':'M12 5l-5 5 5 5','1,0':'M8 5l5 5-5 5'};
+function ui(){const[w,h]=size();document.documentElement.style.colorScheme=document.documentElement.dataset.theme=='dark'?'dark':'light';
+ $$('#canvas button').forEach(e=>e.setAttribute('aria-pressed',e.dataset.c==S.c));$$('[data-o]').forEach(e=>{e.setAttribute('aria-pressed',e.dataset.o==S.o);e.style.display=pt()?'none':''});$('#eye').setAttribute('aria-pressed',S.plotter);
+ $('#dim').textContent=`${w/10} × ${h/10} cm`;const s=S.sig[S.c];
+ $('#layers').innerHTML=(pt()?['sig','photo']:['sig','b','a']).map(k=>`<div class="layer ${S.hide[k]?'off':''}"><div class="lh"><span class="sw" style="background:${k=='photo'?'linear-gradient(160deg,#2b4552,#d9ac74 65%,#a9603c)':S.col[k]}">${k=='photo'?'':`<input type="color" value="${S.col[k]}" data-col="${k}" aria-label="Pen colour, ${N[k]}">`}</span><button class="name" data-sel="${k}">${N[k]}</button><button class="ib" data-hide="${k}" aria-label="${S.hide[k]?'Show':'Hide'} ${N[k]}"><svg class="i" viewBox="0 0 20 20"><path d="M2.500 10S5.500 5 10 5s7.500 5 7.500 5-3 5-7.500 5-7.500-5-7.500-5z"/>${S.hide[k]?'<path d="M4 16L16 4"/>':'<circle cx="10" cy="10" r="2"/>'}</svg></button></div>
+ ${k=='sig'&&S.sel=='sig'?`<div class="ctl"><label title="Width"><svg class="i" viewBox="0 0 20 20"><path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg><input type="range" id="w" min="20" max="200" value="${s.w}" aria-label="Width"><output>${s.w} mm</output></label><label title="Tilt"><svg class="i" viewBox="0 0 20 20"><path d="M3 16h14M3 16L14 5M11 16a8 8 0 0 0-2.300-5.700"/></svg><input type="range" id="r" min="-180" max="180" value="${s.r}" aria-label="Tilt"><output>${s.r}°</output></label><div class="fill"><button data-style="outline" aria-pressed="${S.style=='outline'}">Hollow</button><button data-style="fill" aria-pressed="${S.style=='fill'}">Filled</button></div></div>`:''}</div>`).join('');bar()}
+function bar(){const b=bad(),l=live(),g=$('#go'),P=S.plot,say=(t,c='')=>$('#pens').innerHTML=`<span id="say" class="${c}">${t}</span>`;
+ g.textContent=S.step?'Cancel':!P?'Plot':P.run?'Stop':'Continue';g.disabled=!S.step&&!P&&(b.length>0||!l.length||(pt()&&!S.aligned));$('#trace').style.visibility=S.step||P?'hidden':'visible';
+ if(S.step)say(S.step==1?'Touch the corner':'Touch the edge');else if(P&&!P.run)say(`<span class="pen now"><i style="background:${S.col[l[P.i]]}"></i>Swap the pen: ${N[l[P.i]]}</span>`);
+ else if(b.length)say(`${N[b[0]]} is out of reach`,'bad');else if(pt()&&!S.aligned&&S.plotter)say('Touch the glowing corner to align');
+ else $('#pens').innerHTML=pens().map(k=>`<span class="pen ${S.hide[k]?'no':''} ${P&&l[P.i]==k?'now':''}"><i style="background:${S.col[k]}"></i>${N[k]}</span>`).join('')}
+const draw=()=>{ui();scene()};
+let run=0;const tick=()=>new Promise(requestAnimationFrame);
+async function move(path,v){const id=++run;for(const t of path){const f=[...S.head],n=Math.max(1,Math.round(Math.hypot(t[0]-f[0],t[1]-f[1])/v));for(let i=1;i<=n;i++){if(id!=run)return false;S.head=[f[0]+(t[0]-f[0])*i/n,f[1]+(t[1]-f[1])*i/n];if(S.trail)S.trail.push([...S.head]);scene();await tick()}}return id==run}
+async function go(p){S.moving=true;scene();if(await move([p],6)){S.moving=false;pads();scene()}}
+function pads(){$('#pad').innerHTML=(S.step==1?['0,-1','-1,0','1,0','0,1']:['0,-1','0,1']).map(d=>{const[x,y]=d.split(',').map(Number);return`<button data-j="${d}" style="left:${x*46}px;top:${y*46}px" aria-label="Nudge"><svg class="i" viewBox="0 0 20 20"><path d="${chev[d]}"/></svg></button>`}).join('')+'<button class="yes" id="yes" style="left:88px;top:56px" aria-label="The pen is touching"><svg class="i" viewBox="0 0 20 20"><path d="M4 10.500l4 4 8-9"/></svg></button>'}
+const E2=()=>Math.min(foot()[0],400);
+function startAlign(){S.step=1;S.aligned=false;S.tilt=0;S.plotter=true;draw();go(f2w([0,0]))}
+function nudge(x,y){if(!S.step||S.moving)return;const z=1.5;if(S.step==1){S.off=[clamp(S.off[0]+x*z,0,120),clamp(S.off[1]+y*z,0,120)];S.head=[...S.off]}else{S.tilt=clamp(S.tilt+y*z/E2()*180/Math.PI,-8,8);S.head=f2w([E2(),0]).map(v=>Math.max(0,v))}scene()}
+function yes(){if(S.step==1){S.step=2;draw();go(f2w([E2(),0]))}else{S.step=0;S.aligned=true;draw();move([[0,0]],8)}}
+const reset=()=>{run++;S.aligned=false;S.moving=false;S.tilt=0;S.step=0;S.head=[0,0];S.plot=S.trail=null;S.off=pt()?[14,14]:[0,0]};
+async function plot(){const P=S.plot,l=live(),k=l[P.i],id=++run;P.run=true;P.p=0;ui();while(P.p<1){P.p=Math.min(1,P.p+(k=='sig'?.006:.005));let q;if(k=='sig'){const c=sigC();q=[0,1].map(j=>c[0][j]+(c[1][j]-c[0][j])*P.p+(c[3][j]-c[0][j])*(.5+.45*Math.sin(P.p*70)))}else{const L=wave(k),n=Math.min(L.length-1e-6,P.p*L.length),i=Math.floor(n);q=L[i][Math.floor((n-i)*L[i].length)]}S.head=toWorld(q);scene();await tick();if(id!=run)return}
+ P.i++;P.run=false;P.p=0;const done=P.i>=l.length;if(done)S.plot=null;draw();move([[0,0]],9)}
+document.addEventListener('click',e=>{if(e.target.closest('#ring'))return startAlign();const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+ if(d.j)return nudge(...d.j.split(',').map(Number));if(t.id=='yes')return yes();
+ if(d.c){S.c=d.c;reset();S.turn=pt()?180:0;place()}else if(d.o){S.o=d.o;reset();place()}else if(t.id=='turn'){S.turn=(S.turn+90)%360;reset()}
+ else if(t.id=='eye'){if(S.step)reset();S.plotter=!S.plotter}else if(t.id=='theme'){const r=document.documentElement;r.dataset.theme=r.dataset.theme=='dark'?'sand':'dark'}
+ else if(d.hide){if(S.plot)return;S.hide[d.hide]=!S.hide[d.hide]}else if(d.sel)S.sel=d.sel;else if(d.style)S.style=d.style;
+ else if(t.id=='trace'){const k=live().includes(S.sel)?S.sel:live()[0];if(!k||bad().includes(k))return;S.plotter=true;draw();const c=outline(k).map(toWorld);(async()=>{if(await move([c[0]],8)){S.trail=[];if(await move([...c.slice(1),c[0]],3)){await new Promise(r=>setTimeout(r,900));S.trail=null;move([[0,0]],8)}}})();S.trail=null;return}
+ else if(t.id=='go'){if(S.step||(S.plot&&S.plot.run))reset();else{if(!S.plot)S.plot={i:0};S.plotter=true;plot();return}}draw()});
+document.addEventListener('input',e=>{const t=e.target,s=S.sig[S.c];if(t.dataset.col){S.col[t.dataset.col]=t.value;t.parentNode.style.background=t.value}if(t.id=='w'){const h=sigH();s.x+=(s.w-t.value)/2;s.w=+t.value;s.y+=(h-sigH())/2;t.nextSibling.textContent=s.w+' mm'}if(t.id=='r'){s.r=+t.value;t.nextSibling.textContent=s.r+'°'}scene();bar()});
+document.addEventListener('keydown',e=>{const k={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];if(S.step&&k){e.preventDefault();if(S.step==1||k[1])nudge(...k)}});
+let drag;const loc=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform($('#sig').parentNode.getScreenCTM().inverse());return[p.x,p.y]};
+$('#scene').addEventListener('pointerdown',e=>{if(e.target.closest('#sig')&&!S.plot&&!S.step){const p=loc(e),s=S.sig[S.c];drag=[p[0]-s.x,p[1]-s.y];if(S.sel!='sig'){S.sel='sig';ui()}$('#scene').setPointerCapture(e.pointerId)}});
+$('#scene').addEventListener('pointermove',e=>{if(drag){const p=loc(e),s=S.sig[S.c];s.x=p[0]-drag[0];s.y=p[1]-drag[1];scene();bar()}});$('#scene').addEventListener('pointerup',()=>drag=null);
+addEventListener('resize',scene);place();draw();
+</script></body></html>

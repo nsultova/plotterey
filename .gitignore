@@ -1,0 +1,8 @@
+# Mockup server sessions (contain access keys)
+.superpowers/
+
+# Personal signature: must never enter the history
+personal/
+
+# Built mockups embed the signature
+docs/mockups/studio.html
