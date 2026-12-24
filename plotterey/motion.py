@@ -50,10 +50,10 @@ class Trajectory:
     """A path travelled from standstill to standstill, slowing down for corners."""
 
     def __init__(self, path: list[Point], speed: float, accel: float):
-        self._points = [path[0]] + [b for a, b in zip(path, path[1:]) if a != b]
+        self.points = [path[0]] + [b for a, b in zip(path, path[1:]) if a != b]
         self._accel = accel
         self._distances = [0.0]
-        for a, b in zip(self._points, self._points[1:]):
+        for a, b in zip(self.points, self.points[1:]):
             self._distances.append(self._distances[-1] + math.dist(a, b))
         self.length = self._distances[-1]
         self._phases: list[_Phase] = []
@@ -61,7 +61,7 @@ class Trajectory:
         self._plan(speed)
 
     def _plan(self, speed: float) -> None:
-        points, n = self._points, len(self._points) - 1
+        points, n = self.points, len(self.points) - 1
         lengths = [b - a for a, b in zip(self._distances, self._distances[1:])]
         units = [
             ((b[0] - a[0]) / size, (b[1] - a[1]) / size) for a, b, size in zip(points, points[1:], lengths)
@@ -123,9 +123,9 @@ class Trajectory:
 
     def _point(self, distance: float) -> Point:
         if distance >= self.length:
-            return self._points[-1]
+            return self.points[-1]
         i = bisect_right(self._distances, distance) - 1
-        a, b = self._points[i], self._points[i + 1]
+        a, b = self.points[i], self.points[i + 1]
         f = (distance - self._distances[i]) / (self._distances[i + 1] - self._distances[i])
         return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
 
@@ -135,8 +135,8 @@ class Trajectory:
     def rest(self, distance: float) -> list[Point]:
         """The part of the path that is still ahead after a distance."""
         if distance >= self.length:
-            return [self._points[-1]]
-        return [self._point(distance)] + self._points[bisect_right(self._distances, distance) :]
+            return [self.points[-1]]
+        return [self._point(distance)] + self.points[bisect_right(self._distances, distance) :]
 
     def brake(self, t: float) -> "Trajectory":
         """Slow down to a stop along the path, starting with the speed reached at a time."""
@@ -144,10 +144,10 @@ class Trajectory:
         stop = Trajectory(self.rest(self.distance(t)), 1.0, self._accel)
         way = min(stop.length, v * v / (2 * self._accel))
         end = stop._point(way)
-        stop._points = stop._points[: bisect_right(stop._distances, way)]
-        stop._distances = stop._distances[: len(stop._points)]
+        stop.points = stop.points[: bisect_right(stop._distances, way)]
+        stop._distances = stop._distances[: len(stop.points)]
         if way > stop._distances[-1]:
-            stop._points.append(end)
+            stop.points.append(end)
             stop._distances.append(way)
         stop.length, stop.duration, stop._phases = way, 0.0, []
         if way > 0:
