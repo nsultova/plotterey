@@ -69,7 +69,7 @@ def _commands(controller: Controller) -> dict:
         "plot": lambda m: controller.plot(int(m["id"])),
         "dry_run": lambda m: controller.dry_run(m["outlines"]),
         "pause": lambda m: controller.pause(),
-        "resume": lambda m: controller.resume(),
+        "resume": lambda m: controller.resume(m.get("shift"), m.get("pens")),
         "abort": lambda m: controller.abort(),
     }
 
@@ -115,20 +115,25 @@ class Session:
             await asyncio.sleep(1 / UPDATES_PER_SECOND)
 
     async def _handle(self, text: str) -> None:
+        re = None  # lets the page match an answer to its request
         try:
             message = json.loads(text)
-            if message["do"] == "plan":
-                plan = await asyncio.to_thread(self._controller.plan, message["passes"])
-                await self._send({"type": "plan", **plan})
+            re = message.get("re")
+            if message["do"] in {"plan", "job_plan"}:
+                if message["do"] == "plan":
+                    plan = await asyncio.to_thread(self._controller.plan, message["passes"])
+                else:
+                    plan = await asyncio.to_thread(self._controller.job_plan)
+                await self._send({"type": "plan", "re": re, **plan})
                 return
             future = self._commands[message["do"]](message)
             if future is not None:
                 await asyncio.shield(asyncio.wrap_future(future))
         except (Refused, EbbError, NotHomed, OutOfReach, PositionLost) as error:
-            await self._send({"type": "error", "text": str(error)})
+            await self._send({"type": "error", "re": re, "text": str(error)})
         except (ValueError, KeyError, TypeError, AttributeError):
             log.exception("could not handle a message")
-            await self._send({"type": "error", "text": "Something went wrong"})
+            await self._send({"type": "error", "re": re, "text": "Something went wrong"})
 
 
 def create_app(controller: Controller, token: str, web: Path, data: Path, personal: Path) -> Starlette:

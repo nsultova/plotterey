@@ -1,7 +1,8 @@
 """Plots: pen passes, pausing, swapping pens, aborting, and carrying on after a problem."""
 
+import math
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from plotterey.ebb import EbbError, EbbLost
 from plotterey.machine import (
@@ -153,6 +154,33 @@ class Job:
         self._error, self._lift_by_hand, self.disconnected = None, False, False
         self._stop.clear()
         self.state = "plotting"
+
+    def shift(self, angle: float, dx: float, dy: float) -> None:
+        """The work lies differently now: turn everything by an angle in degrees, then move it."""
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+
+        def moved(path: list[Point]) -> list[Point]:
+            return [(x * c - y * s + dx, x * s + y * c + dy) for x, y in path]
+
+        passes = [replace(p, strokes=[moved(q) for q in p.strokes]) for p in self.plan.passes]
+        rest = moved(self._rest) if self._rest else None
+        # Only what is still to be drawn has to be within reach.
+        for number in range(self._pass, len(passes)):
+            item = passes[number]
+            first = self._stroke if number == self._pass else 0
+            for index in range(first, len(item.strokes)):
+                if rest and (number, index) == (self._pass, self._stroke):
+                    rest = clamp_path(rest, item.name)
+                else:
+                    item.strokes[index] = clamp_path(item.strokes[index], item.name)
+        events = {id(e): replace(e, pts=moved(e.pts)) for e in self.plan.events}
+        drawing = [[events[id(e)] for e in per_pass] for per_pass in self.plan.drawing]
+        self.plan = Plan(passes, list(events.values()), self.plan.marks, drawing)
+        self._rest = rest
+
+    def set_pens(self, pens: list[Pen]) -> None:
+        for item, pen in zip(self.plan.passes, pens):
+            item.pen = pen
 
     def snapshot(self) -> dict:
         item = self.plan.passes[self._pass] if self._pass < len(self.plan.passes) else None

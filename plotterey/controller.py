@@ -6,6 +6,7 @@ are refused at once; the others return a future.
 
 import itertools
 import math
+import secrets
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -36,6 +37,8 @@ class Controller:
         self._moves = 0
         self._plans: tuple[int, Plan] | None = None
         self._ids = itertools.count(1)
+        self._job_id = 0
+        self._home: str | None = None  # a new name each time Home is set
         self._park: Point = (0.0, 0.0)
         self._problem: str | None = None
         self._closed = False
@@ -46,12 +49,13 @@ class Controller:
             "connected": machine is not None,
             "simulated": self._simulated,
             "homed": bool(machine and machine.homed),
+            "home": self._home if machine and machine.homed else None,
             "position": [round(v, 2) for v in machine.position] if machine else None,
             "height": machine.height if machine else None,
             "busy": self._running is not None,
             "park": list(self._park),
             "problem": self._problem,
-            "job": job.snapshot() if job else None,
+            "job": {"id": self._job_id, **job.snapshot()} if job else None,
         }
 
     # Connection
@@ -112,7 +116,13 @@ class Controller:
         return self._occupy(self._free_machine().release)
 
     def home(self) -> Future:
-        return self._occupy(self._free_machine().set_home)
+        machine = self._free_machine()
+
+        def set_home():
+            machine.set_home()
+            self._home = secrets.token_hex(8)
+
+        return self._occupy(set_home)
 
     def move(self, x: float, y: float) -> Future:
         """Bring the pen somewhere. A newer move replaces one still under way."""
@@ -180,8 +190,14 @@ class Controller:
         machine = self._homed_machine()
         if not self._plans or self._plans[0] != number:
             raise Refused("The drawing changed. Try again")
-        self._job = Job(machine, self._plans[1], self._park)
+        self._job, self._job_id = Job(machine, self._plans[1], self._park), number
         return self._work_on(self._job)
+
+    def job_plan(self) -> dict:
+        """What the latest plot draws, for a tab that did not start it."""
+        if not self._job:
+            raise Refused("There is no plot")
+        return {"id": self._job_id, **self._job.plan.as_dict()}
 
     def dry_run(self, outlines: list) -> Future:
         machine = self._homed_machine()
@@ -199,13 +215,18 @@ class Controller:
         if self._job:
             self._job.pause()
 
-    def resume(self) -> Future:
+    def resume(self, shift: dict | None = None, pens: list[dict] | None = None) -> Future:
+        """Carry on, with a new alignment or changed pens if given."""
         job, machine = self._job, self._homed_machine()
         if not job or job.state not in RESTING:
             raise Refused("There is no paused plot")
         try:
+            new_pens = [_pen(p) for p in pens] if pens else []
+            if shift:
+                job.shift(_number(shift["angle"]), _number(shift["x"]), _number(shift["y"]))
+            job.set_pens(new_pens)
             job.resume(machine)
-        except NotHomed as error:
+        except (NotHomed, OutOfReach) as error:
             raise Refused(str(error)) from error
         return self._work_on(job)
 

@@ -308,3 +308,52 @@ def test_a_stopped_dry_run_stays_where_it_is():
     when_moving(board, 20, stop.set)
     dry_run(machine, [[(100.0, 100.0), (300.0, 100.0)]], PARK, stop)
     assert machine.position != pytest.approx(PARK, abs=1)
+
+
+# Carrying on differently
+
+
+def test_after_a_new_alignment_the_rest_follows_it():
+    job, _, board = make_job([make_pass(LINE, FAR_LINE)])
+    when_drawing(board, 30, job.pause)
+    job.work()
+    board.on_command = None
+    stopped = board.drawn[0][-1]
+    job.shift(90, 200, 0)  # x, y becomes 200 - y, x
+    job.resume()
+    job.work()
+    assert job.state == "done"
+    assert board.drawn[1][0] == pytest.approx((180, stopped[0]), abs=0.03)
+    assert board.drawn[1][-1] == pytest.approx((180, 120), abs=0.03)
+    assert {round(x) for x, _ in board.drawn[2]} == {100}
+    assert job.plan.events[1].pts[-1] == pytest.approx((180, 120))
+
+
+def test_a_shift_out_of_reach_changes_nothing():
+    job, _, board = make_job([make_pass(LINE)])
+    when_drawing(board, 30, job.pause)
+    job.work()
+    with pytest.raises(OutOfReach):
+        job.shift(0, 400, 0)
+    board.on_command = None
+    job.resume()
+    job.work()
+    assert board.drawn[-1][-1] == pytest.approx((120, 20), abs=0.03)
+
+
+def test_what_is_already_drawn_may_end_up_out_of_reach():
+    job, _, _ = make_job([make_pass([(5.0, 5.0), (6.0, 5.0)]), make_pass(FAR_LINE)])
+    job.work()
+    job.shift(0, 0, -50)
+    job.resume()
+    job.work()
+    assert job.state == "done"
+
+
+def test_pen_heights_changed_during_a_swap_are_used():
+    job, _, board = make_job([make_pass(LINE), make_pass(FAR_LINE)])
+    job.work()
+    job.set_pens([PEN, Pen(tip=1, up=12, down=3)])
+    job.resume()
+    job.work()
+    assert "SC,5,13027" in board.log

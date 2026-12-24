@@ -143,3 +143,15 @@ def test_nonsense_gets_an_error_and_the_connection_lives(site, message):
         assert receive(socket, "error")["text"]
         socket.send_json({"do": "park", "x": 10, "y": 10})
         receive(socket, "state", lambda m: m["park"] == [10, 10])
+
+
+def test_answers_name_the_request_they_belong_to(site):
+    with site() as client, client.websocket_connect(WS) as socket:
+        socket.send_json({"do": "resume", "re": 7})
+        assert receive(socket, "error")["re"] == 7
+        socket.send_json({"do": "plan", "passes": [], "re": 8})
+        assert receive(socket, "error")["re"] == 8
+        socket.send_json({"do": "plan", "passes": [PASS], "re": 9})
+        assert receive(socket, "plan")["re"] == 9
+        socket.send_json({"do": "job_plan", "re": 10})
+        assert receive(socket, "error")["re"] == 10

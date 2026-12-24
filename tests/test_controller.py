@@ -223,3 +223,39 @@ def test_a_pen_that_would_drag_while_travelling_is_refused(bench):
     for up, down in [(5, 5), (4, 6), (18, 5), (10, -1)]:
         with pytest.raises(Refused, match="lift"):
             b.controller.test_pen({"tip": 0.3, "up": up, "down": down})
+
+
+def test_every_home_has_its_own_name(bench):
+    b = bench()
+    b.controller.tick()
+    assert b.controller.state()["home"] is None
+    b.controller.home().result(5)
+    first = b.controller.state()["home"]
+    b.controller.home().result(5)
+    assert first and b.controller.state()["home"] not in (None, first)
+    b.controller.release().result(5)
+    assert b.controller.state()["home"] is None
+
+
+def test_continuing_with_a_new_alignment_and_new_pens(bench):
+    b = bench().ready()
+    b.plot(one_pass(LINE), one_pass(LINE, name="Stem")).result(5)
+    with pytest.raises(Refused, match="reach"):
+        b.controller.resume(shift={"angle": 0, "x": 400, "y": 0})
+    with pytest.raises(Refused, match="lift"):
+        b.controller.resume(pens=[PEN, {"tip": 1, "up": 3, "down": 5}])
+    assert b.controller.state()["job"]["state"] == "swapping"
+    pens = [PEN, {"tip": 1, "up": 12, "down": 3}]
+    b.controller.resume(shift={"angle": 0, "x": 0, "y": 30}, pens=pens).result(5)
+    assert b.board.drawn[1][0][1] == pytest.approx(50)
+    assert "SC,5,13027" in b.board.log
+
+
+def test_the_running_plan_can_be_asked_for(bench):
+    b = bench().ready()
+    with pytest.raises(Refused):
+        b.controller.job_plan()
+    b.plot(one_pass(LINE)).result(5)
+    running = b.controller.job_plan()
+    assert running["id"] == b.controller.state()["job"]["id"]
+    assert running["events"][1]["pts"][-1] == [60, 20]

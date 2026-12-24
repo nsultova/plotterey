@@ -6,6 +6,8 @@ for f in tests/test_*.py; do
   n=$(basename "$f" .py)
   (uv run pytest -q -p no:cacheprovider "$f" >"$out/$n.log" 2>&1; echo $? >"$out/$n.code") &
 done
+(node --test tests/web >"$out/web_logic.log" 2>&1; echo $? >"$out/web_logic.code") &
+(uv run python tests/web/smoke.py >"$out/web_smoke.log" 2>&1; echo $? >"$out/web_smoke.code") &
 wait
 bad=0
 for c in "$out"/*.code; do
