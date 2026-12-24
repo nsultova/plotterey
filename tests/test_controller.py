@@ -169,7 +169,7 @@ def test_unplugging_then_continuing(bench):
     with pytest.raises(Refused, match="Home"):
         b.controller.resume()
     b.controller.home().result(5)
-    b.controller.resume().result(5)
+    b.controller.resume(placement=at(0, 0)).result(5)
     assert b.controller.state()["job"]["state"] == "done"
     assert b.board.drawn[-1][-1] == (60, 20)
 
@@ -237,18 +237,80 @@ def test_every_home_has_its_own_name(bench):
     assert b.controller.state()["home"] is None
 
 
+def at(x, y, angle=0):
+    return {"angle": angle, "x": x, "y": y}
+
+
 def test_continuing_with_a_new_alignment_and_new_pens(bench):
     b = bench().ready()
-    b.plot(one_pass(LINE), one_pass(LINE, name="Stem")).result(5)
+    plan = b.controller.plan([one_pass(LINE), one_pass(LINE, name="Stem")])
+    b.controller.plot(plan["id"], at(10, 10)).result(5)
     with pytest.raises(Refused, match="reach"):
-        b.controller.resume(shift={"angle": 0, "x": 400, "y": 0})
+        b.controller.resume(placement=at(410, 10))
     with pytest.raises(Refused, match="lift"):
         b.controller.resume(pens=[PEN, {"tip": 1, "up": 3, "down": 5}])
     assert b.controller.state()["job"]["state"] == "swapping"
     pens = [PEN, {"tip": 1, "up": 12, "down": 3}]
-    b.controller.resume(shift={"angle": 0, "x": 0, "y": 30}, pens=pens).result(5)
+    b.controller.resume(placement=at(10, 40), pens=pens).result(5)
     assert b.board.drawn[1][0][1] == pytest.approx(50)
+    assert b.controller.state()["job"]["placement"] == at(10, 40)
     assert "SC,5,13027" in b.board.log
+
+
+def test_after_a_new_home_the_place_must_be_given_again(bench):
+    b = bench().ready()
+    b.plot(one_pass(LINE), one_pass(LINE, name="Stem")).result(5)
+    b.controller.release().result(5)
+    b.controller.home().result(5)
+    assert b.controller.state()["job"]["needs_placement"]
+    with pytest.raises(Refused, match="[Aa]lign"):
+        b.controller.resume()
+    b.controller.resume(placement=at(0, 0)).result(5)
+    assert not b.controller.state()["job"]["needs_placement"]
+
+
+def test_dragging_the_arm_never_draws(bench):
+    b = bench().ready()
+    b.controller.height(4).result(5)
+    b.board.travels.clear()
+    for x in range(5, 45, 5):
+        b.controller.move(x, 0).result(5)
+    assert min(servo for servo, mm in b.board.travels if mm > 0) == 27831
+
+
+def test_unplugging_during_a_pen_test_asks_to_lift_by_hand(bench):
+    b = bench().ready()
+    b.board.on_command = lambda text: b.board.unplug() if text.startswith("SP,1") and b.board.drawn else None
+    with pytest.raises(Exception):
+        b.controller.test_pen(PEN).result(5)
+    assert b.controller.state()["lift_by_hand"]
+    b.board = FakeBoard()
+    b.controller.tick()
+    b.controller.home().result(5)
+    assert not b.controller.state()["lift_by_hand"]
+
+
+def test_a_garbled_answer_does_not_end_the_connection_for_good(bench):
+    b = bench().ready()
+    b.board.garble = "0394"
+    b.controller.tick()
+    assert not b.controller.state()["homed"]
+    b.controller.tick()
+    b.controller.home().result(5)
+    assert b.controller.state()["homed"]
+
+
+def test_aborting_right_after_a_pause_keeps_the_plotter_occupied(bench):
+    b = bench(realtime=True).ready()
+    b.plot(one_pass(LINE))
+    time.sleep(0.5)
+    b.controller.pause()
+    b.until("paused")
+    done = b.controller.abort()
+    time.sleep(0.05)
+    assert done.done() or b.controller.state()["busy"]
+    done.result(5)
+    assert b.controller.state()["job"]["state"] == "aborted"
 
 
 def test_the_running_plan_can_be_asked_for(bench):

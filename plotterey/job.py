@@ -1,5 +1,6 @@
 """Plots: pen passes, pausing, swapping pens, aborting, and carrying on after a problem."""
 
+import logging
 import math
 import threading
 from dataclasses import dataclass, field, replace
@@ -14,15 +15,19 @@ from plotterey.machine import (
     PositionLost,
     PowerLost,
     clamp_path,
-    pen_seconds,
+    lift_seconds,
+    lower_seconds,
 )
 from plotterey.motion import Point, Trajectory, order_strokes
+
+log = logging.getLogger("plotterey")
 
 DRY_RUN = (100.0, 1016.0)
 # mm. After an error the last movements may not have happened: up to 50 ms are still queued,
 # and a power cut is noticed up to 150 ms late.
 RESTART_EARLIER = 3.0
 RESTART_EARLIER_AFTER_POWER_CUT = 12.0
+Placement = tuple[float, float, float]  # degrees and mm: how the work lies on the table
 RESTING = {"paused", "swapping", "error"}
 
 
@@ -98,10 +103,9 @@ def plan(passes: list[Pass], start: Point, park: Point) -> Plan:
         result.passes.append(Pass(item.pen, item.color, item.name, strokes))
         result.marks.append(now)
         result.drawing.append([])
-        change = pen_seconds(item.pen)
         for stroke in strokes:
-            add(index, True, [here, stroke[0]], change)
-            result.drawing[-1].append(add(index, False, stroke, change))
+            add(index, True, [here, stroke[0]], lift_seconds(item.pen))
+            result.drawing[-1].append(add(index, False, stroke, lower_seconds(item.pen)))
     if passes:
         add(len(passes) - 1, True, [here, park], 0)
     return result
@@ -117,6 +121,8 @@ class Job:
         self.machine = machine
         self.plan = plan
         self.state = "plotting"
+        self.placement: Placement = (0.0, 0.0, 0.0)  # where the work lay when it was planned
+        self._lock = threading.Lock()  # guards state against an abort arriving at the same moment
         self._park = park
         self._stop = threading.Event()
         self._aborting = False
@@ -135,11 +141,13 @@ class Job:
         if self.state == "plotting":
             self._stop.set()
 
-    def abort(self) -> None:
-        """Ends the job. If it is resting, call `work` to bring the pen home."""
-        if self.state in RESTING | {"plotting"}:
-            self._aborting = True
-            self._stop.set()
+    def abort(self) -> bool:
+        """Ends the job. Returns whether it was resting: then call `work` to bring the pen home."""
+        with self._lock:
+            if self.state in RESTING | {"plotting"}:
+                self._aborting = True
+                self._stop.set()
+            return self.state in RESTING
 
     def set_park(self, point: Point) -> None:
         [self._park] = clamp_path([point], "The resting spot")
@@ -155,8 +163,16 @@ class Job:
         self._stop.clear()
         self.state = "plotting"
 
-    def shift(self, angle: float, dx: float, dy: float) -> None:
-        """The work lies differently now: turn everything by an angle in degrees, then move it."""
+    def place(self, placement: Placement) -> None:
+        """The work lies somewhere else now. The rest of the job follows it."""
+        turn = placement[0] - self.placement[0]
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        x, y = self.placement[1:]
+        self._shift(turn, placement[1] - (x * c - y * s), placement[2] - (x * s + y * c))
+        self.placement = placement
+
+    def _shift(self, angle: float, dx: float, dy: float) -> None:
+        """Turn everything by an angle in degrees, then move it."""
         c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
 
         def moved(path: list[Point]) -> list[Point]:
@@ -219,8 +235,16 @@ class Job:
             if not self._aborting:
                 self.machine.clear_button()
             self._work()
-        except (EbbError, PositionLost, NotHomed) as problem:
+        except Exception as problem:  # whatever it is, the pen must come up
             self._fail(problem)
+
+    def _end_as(self, state: str) -> bool:
+        """Settle on a state, unless an abort came in just now."""
+        with self._lock:
+            if self._aborting:
+                return False
+            self.state = state
+            return True
 
     def _work(self) -> None:
         while self._pass < len(self.plan.passes) and not self._aborting:
@@ -232,26 +256,26 @@ class Job:
                 continue
             self._stop.clear()  # a pause at the very end is the pen swap itself
             self._pass, self._stroke = self._pass + 1, 0
-            self.machine.go(self._park, self._stop)
+            self.machine.go(self._park, self._stop, item.pen)
             self.machine.verify()
-            if self._pass < len(self.plan.passes) and not self._aborting:
-                self.state = "swapping"
+            if self._pass < len(self.plan.passes) and self._end_as("swapping"):
                 return
-        if self._aborting:
-            self._stop.clear()
-            if self.machine.homed:
-                self.machine.go(self._park, self._stop)
-            self.state = "aborted"
-        elif self._pass < len(self.plan.passes):
+        if not self._aborting:
+            if self._pass == len(self.plan.passes):
+                self.state = "done"
+                return
             self.machine.verify()
-            self.state = "paused"
-        else:
-            self.state = "done"
+            if self._end_as("paused"):
+                return
+        self._stop.clear()
+        if self.machine.homed:
+            self.machine.go(self._park, self._stop)
+        self.state = "aborted"
 
     def _draw(self, pen: Pen, stroke: list[Point]) -> None:
         """Draw one line, or what is left of it. A pause leaves the remainder in `_rest`."""
         path = self._rest or stroke
-        self.machine.go(path[0], self._stop)
+        self.machine.go(path[0], self._stop, pen)
         if self._stop.is_set():
             return
         self.machine.lower(pen)
@@ -277,8 +301,12 @@ class Job:
             self._rest = self._current.rest(reached)
             self._current = None
         self.machine.emergency_lift()
-        self._error = str(problem)
-        self.disconnected = isinstance(problem, EbbLost)
+        known = isinstance(problem, (EbbError, PositionLost, NotHomed))
+        self._error = str(problem) if known else "Something went wrong"
+        if not known:
+            log.error("the plot stopped", exc_info=problem)
+        # After any board error replies may be out of step, so the connection starts afresh.
+        self.disconnected = not isinstance(problem, (PositionLost, NotHomed))
         self._lift_by_hand = was_down and isinstance(problem, (EbbLost, PowerLost))
         self.state = "aborted" if self._aborting else "error"
 

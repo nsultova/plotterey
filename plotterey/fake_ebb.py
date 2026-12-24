@@ -1,5 +1,6 @@
 """A simulated board, for tests and for using Plotterey without a plotter."""
 
+import math
 import time
 
 from plotterey.motion import Point, from_steps
@@ -24,6 +25,8 @@ class FakeBoard:
         self.servo_up, self.servo_down = 22565, 15302
         self.servo = self.servo_up
         self.drawn: list[list[Point]] = []
+        self.travels: list[tuple[int, float]] = []  # servo value and mm, for moves with the pen up
+        self.garble: str | None = None  # answer the next voltage query with this instead
         self.log: list[str] = []
         self.on_command = None  # called with each command text, before it runs
         self._replies: list[bytes] = []
@@ -83,6 +86,9 @@ class FakeBoard:
         return f"{self.steps[0]},{self.steps[1]}"
 
     def _do_qc(self) -> str:
+        if self.garble:
+            text, self.garble = self.garble, None
+            return text
         return "0394,0010" if self._no_power else "0394,0300"
 
     def _do_qb(self) -> str:
@@ -106,7 +112,10 @@ class FakeBoard:
         self.steps = (self.steps[0] + a, self.steps[1] + b)
         if self._no_power:  # the board keeps counting, but nothing moves
             return None
+        before = from_steps(*self.where)
         self.where = (self.where[0] + a, self.where[1] + b)
+        if self.pen_up:
+            self.travels.append((self.servo, math.dist(before, from_steps(*self.where))))
         if not self.pen_up and (a or b):
             self.drawn[-1].append(from_steps(*self.where))
         return None
@@ -120,7 +129,9 @@ class FakeBoard:
     def _do_sr(self, _ms: int, _on: int = 1) -> None:
         pass
 
-    def _do_sp(self, value: int, ms: int = 0) -> str | None:
+    def _do_sp(self, value: int, ms: int = 1) -> str | None:
+        if not 1 <= ms <= 65535:
+            return "!6 Err: Invalid parameter value"
         if value >= 2 and self.version < (3, 0, 1):
             return "!6 Err: Invalid parameter value"
         self._queue(ms)

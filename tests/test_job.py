@@ -319,7 +319,7 @@ def test_after_a_new_alignment_the_rest_follows_it():
     job.work()
     board.on_command = None
     stopped = board.drawn[0][-1]
-    job.shift(90, 200, 0)  # x, y becomes 200 - y, x
+    job.place((90, 200, 0))  # x, y becomes 200 - y, x
     job.resume()
     job.work()
     assert job.state == "done"
@@ -334,7 +334,7 @@ def test_a_shift_out_of_reach_changes_nothing():
     when_drawing(board, 30, job.pause)
     job.work()
     with pytest.raises(OutOfReach):
-        job.shift(0, 400, 0)
+        job.place((0, 400, 0))
     board.on_command = None
     job.resume()
     job.work()
@@ -344,7 +344,7 @@ def test_a_shift_out_of_reach_changes_nothing():
 def test_what_is_already_drawn_may_end_up_out_of_reach():
     job, _, _ = make_job([make_pass([(5.0, 5.0), (6.0, 5.0)]), make_pass(FAR_LINE)])
     job.work()
-    job.shift(0, 0, -50)
+    job.place((0, 0, -50))
     job.resume()
     job.work()
     assert job.state == "done"
@@ -357,3 +357,61 @@ def test_pen_heights_changed_during_a_swap_are_used():
     job.resume()
     job.work()
     assert "SC,5,13027" in board.log
+
+
+def test_a_new_place_is_measured_from_the_old_one():
+    job, _, board = make_job([make_pass(LINE), make_pass(FAR_LINE)])
+    job.placement = (0, 20, 20)
+    job.work()
+    for _ in range(2):  # saying the same place twice moves nothing twice
+        job.place((90, 200, 50))
+    job.resume()
+    job.work()
+    # FAR_LINE starts 0, 80 mm from the corner; turned by 90 degrees that is -80, 0
+    assert board.drawn[1][0] in [pytest.approx((120, 50), abs=0.03), pytest.approx((120, 150), abs=0.03)]
+
+
+def test_travel_after_a_swap_suits_the_new_pen():
+    tall = Pen(tip=1, up=16, down=11)
+    job, _, board = make_job([make_pass(LINE), Pass(tall, "#000000", "Stem", [FAR_LINE, LINE])])
+    job.work()
+    board.travels.clear()
+    job.resume()
+    job.work()
+    assert min(servo for servo, mm in board.travels if mm > 0) >= 26774  # 16 mm
+
+
+def test_abort_while_a_pause_is_finishing_is_not_lost():
+    job, machine, board = make_job([make_pass(LINE)])
+    when_drawing(board, 10, job.pause)
+    verify = machine.verify
+
+    def abort_now():
+        verify()
+        if job.state == "plotting":
+            assert job.abort() is False  # the running work takes care of it
+
+    machine.verify = abort_now
+    job.work()
+    assert job.state == "aborted"
+    assert machine.position == pytest.approx(PARK)
+
+
+def test_unplugging_while_lowering_asks_to_lift_by_hand():
+    job, _, board = make_job([make_pass(LINE)])
+    board.on_command = lambda text: board.unplug() if text.startswith("SP,0") else None
+    job.work()
+    assert job.snapshot()["lift_by_hand"] is True
+
+
+def test_any_surprise_lifts_the_pen_and_ends_in_an_error(monkeypatch):
+    job, machine, board = make_job([make_pass(LINE)])
+
+    def surprise(*_):
+        raise RuntimeError("surprise")
+
+    monkeypatch.setattr(machine, "run", lambda line, stop: surprise() if machine.pen_down else 0)
+    monkeypatch.setattr(machine, "go", lambda *a, **k: None)
+    job.work()
+    assert job.state == "error"
+    assert board.pen_up

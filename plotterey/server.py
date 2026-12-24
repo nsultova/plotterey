@@ -18,7 +18,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from plotterey.controller import Controller, Refused
 from plotterey.ebb import EbbError
 from plotterey.machine import NotHomed, OutOfReach, PositionLost
-from plotterey.store import Store
+from plotterey.store import Store, version
 
 COOKIE = "plotterey"
 LOCAL = {"127.0.0.1", "localhost"}
@@ -62,14 +62,14 @@ def _commands(controller: Controller) -> dict:
     return {
         "home": lambda m: controller.home(),
         "release": lambda m: controller.release(),
-        "move": lambda m: controller.move(float(m["x"]), float(m["y"])),
+        "move": lambda m: controller.move(float(m["x"]), float(m["y"]), m.get("hover") is True),
         "height": lambda m: controller.height(float(m["mm"])),
         "test_pen": lambda m: controller.test_pen(m["pen"]),
         "park": lambda m: controller.park(float(m["x"]), float(m["y"])),
-        "plot": lambda m: controller.plot(int(m["id"])),
+        "plot": lambda m: controller.plot(int(m["id"]), m.get("placement")),
         "dry_run": lambda m: controller.dry_run(m["outlines"]),
         "pause": lambda m: controller.pause(),
-        "resume": lambda m: controller.resume(m.get("shift"), m.get("pens")),
+        "resume": lambda m: controller.resume(m.get("placement"), m.get("pens")),
         "abort": lambda m: controller.abort(),
     }
 
@@ -131,7 +131,9 @@ class Session:
                 await asyncio.shield(asyncio.wrap_future(future))
         except (Refused, EbbError, NotHomed, OutOfReach, PositionLost) as error:
             await self._send({"type": "error", "re": re, "text": str(error)})
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except WebSocketDisconnect:
+            pass
+        except Exception:
             log.exception("could not handle a message")
             await self._send({"type": "error", "re": re, "text": "Something went wrong"})
 
@@ -156,12 +158,16 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
 
     async def project(request):
         if request.method == "GET":
-            return Response(store.load(), media_type="application/json")
+            text = store.load()
+            return Response(text, media_type="application/json", headers={"etag": version(text)})
+        text = await request.body()
         try:
-            await asyncio.to_thread(store.save, await request.body())
+            saved = await asyncio.to_thread(store.save, text, request.headers.get("if-match"))
         except ValueError:
             return Response(status_code=400)
-        return Response(status_code=204)
+        if not saved:
+            return Response(status_code=409)  # another tab saved in the meantime
+        return Response(status_code=204, headers={"etag": version(text)})
 
     async def add_photo(request):
         sha = await asyncio.to_thread(store.add_photo, await request.body())
@@ -182,7 +188,10 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
     async def lifespan(app):
         async def look_after():
             while True:
-                await asyncio.to_thread(controller.tick)
+                try:
+                    await asyncio.to_thread(controller.tick)
+                except Exception:
+                    log.exception("could not look after the connection")  # and try again
                 await asyncio.sleep(1)
 
         await asyncio.to_thread(store.forget_unused_photos)

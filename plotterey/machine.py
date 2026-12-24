@@ -21,8 +21,11 @@ TRAVEL = (200.0, 1524.0)
 
 LIFT_TRAVEL = 17.0  # mm
 SERVO_LOW, SERVO_HIGH = 9855, 27831
-SERVO_FAST = 2157  # units per 24 ms: the full travel in 200 ms
-SERVO_SLOW = SERVO_FAST // 4
+SERVO_UP = 2157  # units per 24 ms: the full travel in 200 ms
+SERVO_DOWN = SERVO_UP // 2  # gentler on the work
+SERVO_SLOW = SERVO_UP // 4
+LIFT_AGAIN_AFTER = 50.0  # s; the board stops powering the lift 60 s after its last movement
+HOVER = 10.0  # mm; how far the pen may move sideways at a height set by eye
 
 LOWEST_VOLTAGE = 250  # as reported by the board; about 300 when powered
 MS_PER_CHECK = 150  # how often the button and the motor power are checked while moving
@@ -53,22 +56,26 @@ class Pen:
     down: float
 
 
-DEFAULT_PEN = Pen(tip=0.3, up=10, down=5)
-
-
 def servo_value(mm: float) -> int:
     share = min(1.0, max(0.0, mm / LIFT_TRAVEL))
     return round(SERVO_LOW + share * (SERVO_HIGH - SERVO_LOW))
 
 
-def _servo_wait(mm: float) -> int:
+def _servo_wait(mm: float, per_percent: float) -> int:
     """Milliseconds the lift needs for a change in height."""
-    return 0 if mm == 0 else math.ceil(45 + 2.69 * 100 * abs(mm) / LIFT_TRAVEL)
+    return 0 if mm == 0 else math.ceil(45 + per_percent * 100 * abs(mm) / LIFT_TRAVEL)
 
 
-def pen_seconds(pen: Pen) -> float:
-    """How long lifting or lowering this pen takes."""
-    return _servo_wait(pen.up - pen.down) / 1000
+# Milliseconds per percent of travel: as published, plus the slower sweep where there is one.
+_UP, _DOWN, _SLOW = 2.69, 4.69, 10.76
+
+
+def lift_seconds(pen: Pen) -> float:
+    return _servo_wait(pen.up - pen.down, _UP) / 1000
+
+
+def lower_seconds(pen: Pen) -> float:
+    return _servo_wait(pen.up - pen.down, _DOWN) / 1000
 
 
 def clamp_path(path: list[Point], name: str) -> list[Point]:
@@ -87,13 +94,15 @@ class Machine:
             raise EbbError("The plotter's firmware is older than 2.6.2 and needs an update")
         self._ebb = ebb
         self._steps = (0, 0)
-        self._pen = DEFAULT_PEN
         self._height: float | None = None  # unknown until the first lift
         self._down = False
+        self._pen_moved_at = 0.0
+        self._hover_at: Point = (0.0, 0.0)  # where the height was last set by eye
         self._since_check = 0  # ms of movement
         self.travelled = 0.0  # mm along the path of the latest run
         self.homed = False
-        self._send(f"SC,10,{SERVO_FAST}")
+        self._send(f"SC,11,{SERVO_UP}")
+        self._send(f"SC,12,{SERVO_DOWN}")
 
     @property
     def position(self) -> Point:
@@ -115,13 +124,13 @@ class Machine:
     def release(self) -> None:
         """Let the arm move freely by hand."""
         self.homed = False
-        self.lift(self._pen)
-        self._ebb.command("EM,0,0")
+        self._move_pen(LIFT_TRAVEL, down=False)
+        self._send("EM,0,0")
 
     def set_home(self) -> None:
         """The arm is in the back-left corner now."""
         self.check_power()
-        self._ebb.command("EM,1,1")
+        self._send("EM,1,1")
         self._steps = (0, 0)
         self.homed = True
 
@@ -136,38 +145,48 @@ class Machine:
             time.sleep(0.02)
 
     def check_power(self) -> None:
-        if int(self._ask("QC").split(",")[1]) < LOWEST_VOLTAGE:
+        reply = self._ask("QC")
+        try:
+            voltage = int(reply.split(",")[1])
+        except (ValueError, IndexError) as error:
+            self.homed = False
+            raise EbbError(f"QC: unexpected answer {reply!r}") from error
+        if voltage < LOWEST_VOLTAGE:
             self.homed = False
             raise PowerLost("The plotter has no motor power")
 
     # Pen
 
     def lift(self, pen: Pen) -> None:
-        self._pen = pen
-        self._move_pen(pen.up, down=False)
+        """Lift to where this pen travels. Never goes down, wherever the pen is now."""
+        height = LIFT_TRAVEL if self._height is None else self._height
+        self._move_pen(max(pen.up, height), down=False)
 
     def lower(self, pen: Pen) -> None:
-        self._pen = pen
         self._move_pen(pen.down, down=True)
 
     def set_height(self, mm: float) -> None:
         """Move the pen slowly to a height, for adjusting it by eye."""
-        self._send(f"SC,10,{SERVO_SLOW}")
-        self._move_pen(min(LIFT_TRAVEL, max(0.0, mm)), down=False, slowness=4)
-        self._send(f"SC,10,{SERVO_FAST}")
+        self._send(f"SC,11,{SERVO_SLOW}")
+        self._move_pen(min(LIFT_TRAVEL, max(0.0, mm)), down=False, per_percent=_SLOW)
+        self._send(f"SC,11,{SERVO_UP}")
+        self._hover_at = self.position
 
-    def _move_pen(self, mm: float, down: bool, slowness: int = 1) -> None:
+    def _move_pen(self, mm: float, down: bool, per_percent: float | None = None) -> None:
         change = LIFT_TRAVEL if self._height is None else mm - self._height
         self._send(f"SC,{5 if down else 4},{servo_value(mm)}")
-        self._send(f"SP,{0 if down else 1},{_servo_wait(change) * slowness}")
+        wait = _servo_wait(change, per_percent or (_DOWN if down else _UP))
+        self._down = self._down or down  # true from the first moment it could touch
+        self._send(f"SP,{0 if down else 1}" + (f",{wait}" if wait else ""))
         self._height, self._down = mm, down
+        self._pen_moved_at = time.monotonic()
 
     def emergency_lift(self) -> None:
         """Get the pen off the work and stop, whatever else went wrong."""
         self.homed = False
         self._height, self._down = None, False
         up = ["SP,3", "ES"] if self._ebb.version >= (3, 0, 1) else ["ES", "SP,1"]
-        for text in up:
+        for text in [f"SC,4,{SERVO_HIGH}", *up]:
             try:
                 self._ebb.query(text) if text == "ES" else self._ebb.command(text)
             except EbbError:
@@ -175,12 +194,22 @@ class Machine:
 
     # Movement
 
-    def go(self, point: Point, stop: threading.Event, keep_height: bool = False) -> None:
-        """Travel with the pen lifted. Small nudges may keep a hover height."""
+    def go(
+        self, point: Point, stop: threading.Event, pen: Pen | None = None, hover: bool = False
+    ) -> None:
+        """Travel with the pen lifted: as high as the pen needs, or to the top if it is not known.
+
+        With hover, a height set by eye is kept while the pen stays near where it was set.
+        """
         self._require_home()
         [point] = clamp_path([point], "This point")
-        if self._down or self._height is None or (self._height != self._pen.up and not keep_height):
-            self.lift(self._pen)
+        needed = pen.up if pen else LIFT_TRAVEL
+        hover = hover and math.dist(self._hover_at, point) <= HOVER
+        rested = time.monotonic() - self._pen_moved_at > LIFT_AGAIN_AFTER
+        if self._down or self._height is None or (self._height < needed and not hover):
+            self._move_pen(max(needed, self._height or 0), down=False)
+        elif rested:
+            self._move_pen(self._height, down=False)
         self.run(Trajectory([self.position, point], *TRAVEL), stop)
 
     def run(self, trajectory: Trajectory, stop: threading.Event) -> float:

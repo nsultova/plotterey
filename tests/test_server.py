@@ -84,9 +84,21 @@ def test_files_outside_the_web_folder_are_not_served(site):
 def test_the_project_survives_a_restart(site):
     assert site().get("/api/project").json() is None
     project = {"canvas": [600, 800], "layers": [{"name": "Blätter"}]}
-    assert site().put("/api/project", json=project).status_code == 204
+    empty = site().get("/api/project").headers["etag"]
+    saved = site().put("/api/project", json=project, headers={"if-match": empty})
+    assert saved.status_code == 204
     assert site().get("/api/project").json() == project
+    assert site().get("/api/project").headers["etag"] == saved.headers["etag"] != empty
     assert [p.name for p in (site.folder / "data").iterdir() if p.is_file()] == ["project.json"]
+
+
+def test_a_stale_tab_cannot_overwrite_newer_work(site):
+    client = site()
+    old = client.get("/api/project").headers["etag"]
+    client.put("/api/project", json={"layers": [1, 2]}, headers={"if-match": old})
+    assert client.put("/api/project", json={}, headers={"if-match": old}).status_code == 409
+    assert client.put("/api/project", json={}).status_code == 409
+    assert client.get("/api/project").json() == {"layers": [1, 2]}
 
 
 def test_photos_are_kept_by_content(site):

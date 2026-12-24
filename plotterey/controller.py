@@ -5,6 +5,7 @@ are refused at once; the others return a future.
 """
 
 import itertools
+import logging
 import math
 import secrets
 import threading
@@ -13,10 +14,19 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 from plotterey.ebb import Ebb, EbbError, EbbLost
 from plotterey.job import RESTING, Job, Pass, Plan, dry_run, plan
-from plotterey.machine import LIFT_TRAVEL, Machine, NotHomed, OutOfReach, Pen, PositionLost, clamp_path
+from plotterey.machine import (
+    LIFT_TRAVEL,
+    Machine,
+    NotHomed,
+    OutOfReach,
+    Pen,
+    PositionLost,
+    PowerLost,
+    clamp_path,
+)
 from plotterey.motion import Point
 
-NUDGE = 10.0  # mm; shorter moves keep the pen at its hover height
+log = logging.getLogger("plotterey")
 
 
 class Refused(Exception):
@@ -30,7 +40,9 @@ class Controller:
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plotter")
         self._machine: Machine | None = None
         self._job: Job | None = None
-        self._running: str | None = None  # "plot" or "other" while the plotter is occupied
+        self._running: tuple[str, object] | None = None  # "plot" or "other", and which one
+        self._lift_by_hand = False
+        self._job_home: str | None = None  # the Home the job's placement belongs to
         self._stop = threading.Event()  # for everything but plots
         self._work: Future = Future()
         self._work.set_result(None)
@@ -55,7 +67,17 @@ class Controller:
             "busy": self._running is not None,
             "park": list(self._park),
             "problem": self._problem,
-            "job": {"id": self._job_id, **job.snapshot()} if job else None,
+            "lift_by_hand": self._lift_by_hand,
+            "job": self._job_state(job) if job else None,
+        }
+
+    def _job_state(self, job: Job) -> dict:
+        angle, x, y = job.placement
+        return {
+            "id": self._job_id,
+            **job.snapshot(),
+            "placement": {"angle": angle, "x": x, "y": y},
+            "needs_placement": self._job_home != self._home,
         }
 
     # Connection
@@ -70,15 +92,23 @@ class Controller:
         try:
             if self._machine:
                 self._guard(self._machine.check_power)
-                return
-            board = self._open_board()
-            if board:
-                machine = Machine(board)
-                machine.release()
-                self._machine = machine
+            else:
+                self._connect()
             self._problem = None
         except (EbbError, PositionLost) as error:
             self._problem = str(error)
+
+    def _connect(self) -> None:
+        board = self._open_board()
+        if not board:
+            return
+        try:
+            machine = Machine(board)
+            machine.release()
+        except Exception:
+            board.close()
+            raise
+        self._machine = machine
 
     def close(self) -> None:
         """Stop, lift the pen and let go of the plotter."""
@@ -101,19 +131,35 @@ class Controller:
         if self._machine:
             self._machine.homed = False
             self._machine.close()
-        self._machine = None
+        self._machine = self._home = None
 
     def _guard(self, action: Callable):
+        """Run something on the plotter. If it goes wrong, the pen comes up first."""
+        machine = self._machine
         try:
             return action()
-        except EbbLost:
-            self._drop()
+        except (NotHomed, OutOfReach):
+            raise
+        except Exception as problem:
+            if machine:
+                if machine.pen_down and isinstance(problem, (EbbLost, PowerLost)):
+                    self._lift_by_hand = True
+                if machine.pen_down or not isinstance(problem, PositionLost):
+                    machine.emergency_lift()
+            if not isinstance(problem, PositionLost):
+                self._drop()  # replies may be out of step, so connect afresh
             raise
 
     # Moving by hand
 
     def release(self) -> Future:
-        return self._occupy(self._free_machine().release)
+        machine = self._free_machine()
+
+        def let_go():
+            self._home = None
+            machine.release()
+
+        return self._occupy(let_go)
 
     def home(self) -> Future:
         machine = self._free_machine()
@@ -121,11 +167,15 @@ class Controller:
         def set_home():
             machine.set_home()
             self._home = secrets.token_hex(8)
+            self._lift_by_hand = False
 
         return self._occupy(set_home)
 
-    def move(self, x: float, y: float) -> Future:
-        """Bring the pen somewhere. A newer move replaces one still under way."""
+    def move(self, x: float, y: float, hover: bool = False) -> Future:
+        """Bring the pen somewhere. A newer move replaces one still under way.
+
+        With hover, small moves keep a height set by eye. Only for aligning.
+        """
         machine = self._homed_machine()
         [point] = self._reachable([(x, y)], "This spot")
         self._stop.set()
@@ -135,9 +185,8 @@ class Controller:
 
         def go():
             if number == self._moves:
-                near = math.dist(machine.position, point) <= NUDGE
                 machine.clear_button()
-                machine.go(point, stop, keep_height=near)
+                machine.go(point, stop, hover=hover)
 
         return self._thread.submit(self._guard, go)
 
@@ -184,13 +233,17 @@ class Controller:
         self._plans = (number, result)
         return {"id": number, **result.as_dict()}
 
-    def plot(self, number: int) -> Future:
+    def plot(self, number: int, placement: dict | None = None) -> Future:
+        """Draw a plan. The placement says how the work lies on the table."""
+        place = _placement(placement) if placement else (0.0, 0.0, 0.0)
         if self._job and self._job.state in RESTING | {"plotting"}:
             raise Refused("A plot is already running")
         machine = self._homed_machine()
         if not self._plans or self._plans[0] != number:
             raise Refused("The drawing changed. Try again")
-        self._job, self._job_id = Job(machine, self._plans[1], self._park), number
+        job = Job(machine, self._plans[1], self._park)
+        job.placement = place
+        self._job, self._job_id, self._job_home = job, number, self._home
         return self._work_on(self._job)
 
     def job_plan(self) -> dict:
@@ -215,15 +268,18 @@ class Controller:
         if self._job:
             self._job.pause()
 
-    def resume(self, shift: dict | None = None, pens: list[dict] | None = None) -> Future:
-        """Carry on, with a new alignment or changed pens if given."""
-        job, machine = self._job, self._homed_machine()
+    def resume(self, placement: dict | None = None, pens: list[dict] | None = None) -> Future:
+        """Carry on. After a new Home, how the work lies must be said again."""
+        job, machine = self._job, self._homed_machine(resuming=True)
         if not job or job.state not in RESTING:
             raise Refused("There is no paused plot")
         try:
             new_pens = [_pen(p) for p in pens] if pens else []
-            if shift:
-                job.shift(_number(shift["angle"]), _number(shift["x"]), _number(shift["y"]))
+            if placement:
+                job.place(_placement(placement))
+                self._job_home = self._home
+            elif self._job_home != self._home:
+                raise Refused("Align the work again first")
             job.set_pens(new_pens)
             job.resume(machine)
         except (NotHomed, OutOfReach) as error:
@@ -234,15 +290,14 @@ class Controller:
         self._stop.set()
         job = self._job
         if job and job.state in RESTING | {"plotting"}:
-            resting = job.state in RESTING
-            job.abort()
-            if resting:
+            if job.abort():
                 return self._work_on(job)
         return self._work
 
     def _work_on(self, job: Job) -> Future:
         def work():
             job.work()
+            self._lift_by_hand = self._lift_by_hand or job.snapshot()["lift_by_hand"]
             if job.disconnected:
                 self._drop()
 
@@ -252,25 +307,27 @@ class Controller:
     # Rules
 
     def _occupy(self, action: Callable, kind: str = "other") -> Future:
-        self._running = kind
+        self._running = mine = (kind, object())
 
         def run():
             try:
                 return self._guard(action)
             finally:
-                self._running = None
+                if self._running is mine:  # something newer may be waiting already
+                    self._running = None
 
         return self._thread.submit(run)
 
-    def _free_machine(self) -> Machine:
-        if self._running:
+    def _free_machine(self, resuming: bool = False) -> Machine:
+        # A plot that just came to rest may not have let go yet; continuing simply queues behind it.
+        if self._running and not (resuming and self._running[0] == "plot"):
             raise Refused("The plotter is moving")
         if not self._machine:
             raise Refused("The plotter is not connected")
         return self._machine
 
-    def _homed_machine(self) -> Machine:
-        machine = self._free_machine()
+    def _homed_machine(self, resuming: bool = False) -> Machine:
+        machine = self._free_machine(resuming)
         if not machine.homed:
             raise Refused("Set Home first")
         return machine
@@ -288,6 +345,10 @@ def _number(value) -> float:
     if not math.isfinite(number):
         raise ValueError("not a number")
     return number
+
+
+def _placement(raw: dict) -> tuple[float, float, float]:
+    return _number(raw["angle"]), _number(raw["x"]), _number(raw["y"])
 
 
 def _points(raw) -> list[Point]:

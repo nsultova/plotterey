@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 _KINDS = {b"\x89PNG": "image/png", b"\xff\xd8\xff": "image/jpeg", b"RIFF": "image/webp", b"GIF8": "image/gif"}
@@ -20,17 +21,27 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(temporary, path)
 
 
+def version(text: bytes) -> str:
+    return f'"{hashlib.sha256(text).hexdigest()}"'
+
+
 class Store:
     def __init__(self, folder: Path):
         self._project = folder / "project.json"
         self._photos = folder / "photos"
+        self._saving = threading.Lock()
 
     def load(self) -> bytes:
         return self._project.read_bytes() if self._project.exists() else b"null"
 
-    def save(self, text: bytes) -> None:
+    def save(self, text: bytes, replaces: str | None) -> bool:
+        """Save, but only over the version the page has seen."""
         json.loads(text)
-        _write(self._project, text)
+        with self._saving:
+            if replaces != version(self.load()):
+                return False
+            _write(self._project, text)
+            return True
 
     def add_photo(self, data: bytes) -> str | None:
         """Returns the photo's name, or None if this is not a photo."""

@@ -1,15 +1,16 @@
 """Start Plotterey and open it in the browser."""
 
 import argparse
+import http.client
 import json
 import os
 import secrets
 import socket
 import sys
 import threading
-import urllib.request
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 
@@ -47,9 +48,13 @@ def already_running(note: Path) -> str | None:
     """The address of a Plotterey that is open already."""
     try:
         url = json.loads(note.read_text())["url"]
-        with urllib.request.urlopen(url, timeout=1):
-            return url
-    except (OSError, ValueError, KeyError):
+        parts = urlsplit(url)
+        connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=1)
+        connection.request("GET", f"{parts.path}?{parts.query}")
+        welcome = connection.getresponse().status == 303
+        connection.close()
+        return url if welcome else None
+    except (OSError, ValueError, KeyError, http.client.HTTPException):
         return None
 
 
