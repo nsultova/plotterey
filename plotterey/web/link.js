@@ -79,20 +79,26 @@ export const requestJobPlan = () => ask('job_plan');
 
 // Saved work
 
-export async function loadProject() {
+let version = null; // the saved work this page has seen; a save only replaces that
+
+/** Another tab saved in the meantime. */
+export class Conflict extends Error {}
+
+/** The saved work. With `adopt`, later saves build on this version. */
+export async function loadProject({ adopt = false } = {}) {
   const reply = await fetch('/api/project', { cache: 'no-store' });
   if (!reply.ok) throw Error('Could not load the saved work');
+  if (adopt) version = reply.headers.get('etag');
   return reply.json();
 }
 
 export async function saveProject(project, { leaving = false } = {}) {
-  const reply = await fetch('/api/project', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(project),
-    keepalive: leaving,
-  });
+  const headers = { 'content-type': 'application/json' };
+  if (version) headers['if-match'] = version;
+  const reply = await fetch('/api/project', { method: 'PUT', headers, body: JSON.stringify(project), keepalive: leaving });
+  if (reply.status === 409) throw new Conflict('Changed in another tab');
   if (!reply.ok) throw Error(`Not saved (${reply.status})`);
+  version = reply.headers.get('etag') || version;
 }
 
 /** Keep a photo on this computer. Returns its name. */

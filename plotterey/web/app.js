@@ -5,7 +5,7 @@
 // preview shows and what the plot draws. During a plot the pen follows the server's position.
 
 import {
-  MAX_TILT, alignmentShift, clamp, cornerToWorld, distance, intoReach, rotate,
+  MAX_TILT, alignmentEdge, clamp, cornerToWorld, distance, intoReach, rotate, tiltBetween,
 } from './geometry.js';
 import {
   addSignature, addSvg, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
@@ -13,12 +13,12 @@ import {
   strokes, tableFootprint, toMachine, undo,
 } from './layers.js';
 import {
-  connect, loadProject, loadSignature, requestJobPlan, requestPlan, saveProject, send, server,
+  Conflict, connect, loadProject, loadSignature, requestJobPlan, requestPlan, saveProject, send, server,
 } from './link.js';
 import {
   CHEVRONS, activeJob, bar, cannotMove, hideToast, icon, minutes, panel, status, time, toast,
 } from './panel.js';
-import { closePen, initPens, onServerState, openPen, setHeight } from './pens.js';
+import { closePen, heightUnderWay, initPens, onServerState, openPen, setHeight } from './pens.js';
 import { addPhoto, initPhoto, openPaintingDialog } from './photo.js';
 import {
   canGrab, forgetCachePath, headPosition, positionAt, preparePlan, scene,
@@ -44,7 +44,7 @@ function changed() {
 }
 
 function scheduleSave() {
-  if (!loaded) return;
+  if (!loaded || state.conflict) return; // never overwrite what another tab saved
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 400);
 }
@@ -59,10 +59,16 @@ const project = () => ({
 async function save(leaving = false) {
   clearTimeout(saveTimer);
   saveTimer = null;
+  if (state.conflict) return;
   try {
     await saveProject(project(), { leaving });
     if (state.saveProblem) { state.saveProblem = null; status(); }
   } catch (error) {
+    if (error instanceof Conflict) {
+      state.conflict = true;
+      status();
+      return;
+    }
     state.saveProblem = error.message === 'Failed to fetch' ? 'Not saved: Plotterey is not running' : error.message;
     status();
     saveTimer = setTimeout(save, 5000);
@@ -203,7 +209,15 @@ function dryRunEnded() {
 
 // Plot
 
-const currentAlignment = () => ({ offset: [...state.offset], tilt: state.tilt });
+/** How the work lies on the table now, as the server wants it. Paper is always at Home. */
+const currentPlacement = () => ({ angle: round(state.tilt), x: round(state.offset[0]), y: round(state.offset[1]) });
+
+/** Things that need the plotter free wait until a height from the pen window is done. */
+let whenFreeAction = null;
+function whenFree(action) {
+  if (!heightUnderWay() && !server.busy) return action();
+  whenFreeAction = action;
+}
 
 function plot(anyway = false) {
   if (!anyway && isPainting() && !state.aligned && state.dryKey !== JSON.stringify(outlines())) {
@@ -213,12 +227,13 @@ function plot(anyway = false) {
   state.offer = false;
   if (state.run?.mode === 'preview') stopPreview();
   withPlan((plan, groups, passes) => {
-    if (!send('plot', { id: plan.id })) throw Error('Plotterey is not running');
-    // What the job was made with: needed to continue it with changed pens or a new alignment.
-    state.jobInfo = { id: plan.id, groups, pens: passes.map(p => p.pen), alignment: currentAlignment() };
+    if (!server.online) throw Error('Plotterey is not running');
+    const placement = currentPlacement();
+    whenFree(() => send('plot', { id: plan.id, placement }));
+    // What the job was made with: needed to continue it with changed pens.
+    state.jobInfo = { id: plan.id, groups, pens: passes.map(p => p.pen) };
     state.run = { mode: 'plot', plan: preparePlan(plan), groups, time: 0, sentAt: performance.now(), started: false };
-    state.liftedByHand = false;
-    closePen();
+    closePen(false);
     scheduleSave();
   });
 }
@@ -233,7 +248,7 @@ function followJob() {
       state.step = 0;
       state.offer = false;
       state.rehome = false;
-      closePen();
+      closePen(false);
       fetchJobPlan();
       if (state.jobInfo?.id !== job.id) findJobInfo(job.id);
       panel();
@@ -241,11 +256,10 @@ function followJob() {
     if (state.jobInfo?.id === job.id) state.run.groups = state.jobInfo.groups;
     state.run.started = true;
     state.run.time = job.t;
-    if (!job.lift_by_hand) state.liftedByHand = false;
     if (continuing && job.state === 'plotting') {
       // The server took the changes: remember them, and show the work where it is now.
-      Object.assign(state.jobInfo, continuing);
-      const shifted = !!continuing.alignment;
+      if (continuing.pens && state.jobInfo) state.jobInfo.pens = continuing.pens;
+      const shifted = continuing.placed;
       continuing = null;
       scheduleSave();
       if (shifted) fetchJobPlan();
@@ -286,50 +300,48 @@ async function findJobInfo(id) {
 
 let continuing = null; // changes sent with `resume`, until the job runs again
 
-/** Carry on. After a new alignment the rest is moved onto the work; changed pens are used from now on. */
+/** Whether this tab is sure where the painting lies under the current Home. */
+const alignedNow = () => state.aligned && !!server.home && state.alignedHome === server.home;
+
+/**
+ * Carry on. After a new Home the server needs to be told where the work lies: only sent when certain,
+ * for paper (always at Home) or a painting aligned under this Home. Changed pens are used from now on.
+ */
 function resume() {
-  const info = state.jobInfo, details = {};
-  continuing = null;
-  if (info && info.id === server.job?.id) {
-    const now = currentAlignment(), shift = alignmentShift(info.alignment, now);
-    const pens = info.groups.map((ids, index) => {
+  const job = server.job, info = state.jobInfo, details = {};
+  if (job?.needs_placement) {
+    if (isPainting() && !alignedNow()) return startAlign();
+    details.placement = currentPlacement();
+  }
+  let pens = null;
+  if (info && info.id === job?.id) {
+    pens = info.groups.map((ids, index) => {
       const pen = ids.map(layerById).find(Boolean)?.pen;
       return pen ? { tip: pen.tip, up: pen.up, down: pen.down } : info.pens[index];
     });
-    if (shift.angle || shift.x || shift.y) details.shift = shift;
     if (JSON.stringify(pens) !== JSON.stringify(info.pens)) details.pens = pens;
-    continuing = { ...(details.shift && { alignment: now }), ...(details.pens && { pens }) };
   }
-  closePen();
-  send('resume', details);
+  continuing = { placed: !!details.placement, pens: details.pens || null };
+  closePen(false);
+  whenFree(() => send('resume', details));
 }
 
 // Moving the pen by hand, and alignment
 
-const edgeLength = () => Math.min(tableFootprint()[0], 400);
-const edgePoint = () => intoReach(cornerToWorld([edgeLength(), 0], placement()));
-const liftHeight = () => scope()[0]?.pen.up ?? 10;
-let afterLift = null;
+const plainMove = ([x, y]) => whenFree(() => send('move', { x: round(x), y: round(y) }));
 
-/** Lift the pen, then do something: the pen never travels low over the work. */
-function liftThen(action) {
-  const height = liftHeight();
-  if (server.height != null && server.height >= height) return action();
-  afterLift = { height, action };
-  setHeight(height);
-}
-
+/** Travel somewhere: the server lifts the pen all the way first. */
 function goTo(point) {
   state.target = intoReach(point);
   state.moving = !(server.position && distance(server.position, state.target) < 0.05);
-  liftThen(() => send('move', { x: round(state.target[0]), y: round(state.target[1]) }));
+  plainMove(state.target);
   draw();
 }
 
-/** A small move that keeps the hover height. */
+/** A small move while aligning: a height set by eye is kept. */
 function nudgeTo(point) {
   state.target = intoReach(point);
-  send('move', { x: round(state.target[0]), y: round(state.target[1]) });
+  send('move', { x: round(state.target[0]), y: round(state.target[1]), hover: true });
   scene();
 }
 
@@ -341,7 +353,7 @@ function startAlign() {
   state.tilt = 0;
   state.offer = false;
   state.showPlotter = true;
-  closePen();
+  closePen(false);
   pads();
   goTo(cornerToWorld([0, 0], placement()));
 }
@@ -354,24 +366,26 @@ function nudge(x, y, step = 1) {
     state.offset = intoReach([state.offset[0] + x * step, state.offset[1] + y * step]);
     nudgeTo(state.offset);
   } else {
-    const tilt = state.tilt + y * step / edgeLength() * 180 / Math.PI;
+    const point = intoReach([state.target[0], state.target[1] + y * step]), tilt = tiltBetween(state.offset, point);
     if (Math.abs(tilt) > MAX_TILT) return tooTilted();
     state.tilt = tilt;
-    nudgeTo(edgePoint());
+    nudgeTo(point);
   }
 }
 
 function confirmCorner() {
   if (state.step === 1) {
+    // Point at the back edge as far along as the canvas goes and the reach allows.
     state.step = 2;
     pads();
-    goTo(edgePoint());
+    goTo([state.offset[0] + alignmentEdge(state.offset, tableFootprint()[0]), state.offset[1]]);
   } else {
     state.step = 0;
+    state.tilt = tiltBetween(state.offset, state.target); // from the point actually confirmed
     state.aligned = true;
     state.alignedHome = server.home; // the alignment holds while this Home holds
     state.target = null;
-    liftThen(() => send('move', { x: server.park[0], y: server.park[1] }));
+    plainMove(server.park);
     changed();
   }
 }
@@ -379,13 +393,16 @@ function confirmCorner() {
 function cancelAlign() {
   forgetAlignment();
   state.moving = false;
-  if (server.homed) liftThen(() => send('move', { x: server.park[0], y: server.park[1] }));
+  if (server.homed) plainMove(server.park);
   draw();
 }
 
+const liftHeight = () => scope()[0]?.pen.up ?? 10;
+
+/** Lower or raise while aligning: the first lower goes straight to the pen's own lift height. */
 function hover(change) {
-  const now = server.height ?? liftHeight();
-  setHeight(Math.round((now + change) * 2) / 2);
+  const now = server.height ?? 17, lift = liftHeight();
+  setHeight(change < 0 && now > lift ? lift : Math.round((now + change) * 2) / 2);
 }
 
 function pads() {
@@ -408,13 +425,23 @@ function showHoverHeight() {
 
 function clickHome() {
   if (!server.connected || server.busy || state.step) return;
-  if (!server.homed) return send('home');
+  if (!server.homed) return whenFree(() => send('home'));
   if (!canGrab()) return;
   send('park', { x: 0, y: 0 });
-  liftThen(() => send('move', { x: 0, y: 0 }));
+  plainMove([0, 0]);
 }
 
 // What the server tells
+
+/** A tab that knows no alignment under this Home takes the one the running plot lies by. */
+function adoptPlacement() {
+  const job = activeJob();
+  if (!job || !isPainting() || alignedNow() || state.step || !server.home) return;
+  if (job.needs_placement !== false || !job.placement) return;
+  const { angle, x, y } = job.placement;
+  Object.assign(state, { aligned: true, alignedHome: server.home, offset: [x, y], tilt: angle });
+  panel();
+}
 
 let last = {}, barKey = '';
 
@@ -439,11 +466,13 @@ function onState() {
   if (state.moving && server.position && state.target && distance(server.position, state.target) < 0.05) {
     state.moving = false;
   }
-  if (afterLift && !server.busy && server.height != null && server.height >= afterLift.height - 1e-9) {
-    const { action } = afterLift;
-    afterLift = null;
+  if (whenFreeAction && !heightUnderWay() && !server.busy) {
+    const action = whenFreeAction;
+    whenFreeAction = null;
     action();
   }
+  if (!server.lift_by_hand) state.liftedByHand = false;
+  adoptPlacement();
   const run = state.run;
   if (run?.mode === 'dry') {
     if (server.busy) run.seenBusy = true;
@@ -458,7 +487,7 @@ function onState() {
   const job = server.job;
   const key = JSON.stringify([
     server.online, server.connected, server.homed, server.busy, server.problem, job?.state, job?.pass, job?.error,
-    job?.lift_by_hand, state.run?.mode, state.run?.ending, state.moving, state.step, state.rehome, server.home,
+    job?.needs_placement, server.lift_by_hand, state.run?.mode, state.moving, state.step, state.rehome, server.home,
   ]);
   if (key !== barKey) {
     barKey = key;
@@ -473,7 +502,7 @@ function onState() {
 function onError(text) {
   if (state.run?.mode === 'plot' && !state.run.started) state.run = null;
   continuing = null;
-  afterLift = null;
+  whenFreeAction = null;
   state.moving = false;
   toast(text);
   draw();
@@ -483,7 +512,7 @@ function onClosed() {
   // The alignment is checked against Home when the connection is back.
   if (state.step) forgetAlignment();
   state.moving = false;
-  afterLift = null;
+  whenFreeAction = null;
   estimateKey = null;
   draw();
 }
@@ -527,14 +556,12 @@ function act(action) {
       return bar();
     case 'release':
       state.rehome = false;
-      send('release');
+      whenFree(() => send('release'));
       return draw();
     case 'align': return startAlign();
     case 'abort':
     case 'end':
-      if (run) run.ending = true;
-      send('abort');
-      return bar();
+      return send('abort'); // the buttons follow the server's state
   }
 }
 
@@ -566,6 +593,7 @@ function onClick(event) {
     case 'lifted':
       state.liftedByHand = true;
       return status();
+    case 'loadnewer': return location.reload(); // nothing is saved over it first
     case 'undo':
       if (undo()) { hideToast(); changed(); }
       return;
@@ -705,17 +733,20 @@ function dragPen(event) {
   let point = intoReach([p[0] - grab[0], p[1] - grab[1]]);
   if (state.step === 1) state.offset = point;
   if (state.step === 2) {
-    const tilt = Math.atan2(point[1] - state.offset[1], edgeLength()) * 180 / Math.PI;
-    if (Math.abs(tilt) > MAX_TILT && !warnedTilt) { warnedTilt = true; tooTilted(); }
-    state.tilt = clamp(tilt, -MAX_TILT, MAX_TILT);
-    point = edgePoint();
+    point = intoReach([state.target[0], point[1]]); // up or down only, over the back edge
+    const tilt = tiltBetween(state.offset, point);
+    if (Math.abs(tilt) > MAX_TILT) {
+      if (!warnedTilt) { warnedTilt = true; tooTilted(); }
+      return;
+    }
+    state.tilt = tilt;
   }
   state.dragging = point;
   if (state.step) state.target = point;
   const now = performance.now();
   if (now - lastMove > 80) {
     lastMove = now;
-    send('move', { x: round(point[0]), y: round(point[1]) });
+    send('move', { x: round(point[0]), y: round(point[1]), ...(state.step && { hover: true }) });
   }
   scene();
 }
@@ -759,7 +790,7 @@ function initTable() {
   table.addEventListener('pointerup', () => {
     if (grab && state.dragging) {
       const [x, y] = state.dragging.map(round);
-      send('move', { x, y });
+      send('move', { x, y, ...(state.step && { hover: true }) });
       if (!state.step) send('park', { x, y }); // where the pen was left is where it rests
       state.dragging = null;
     }
@@ -797,7 +828,7 @@ function init() {
 async function start() {
   init();
   try {
-    const saved = await loadProject();
+    const saved = await loadProject({ adopt: true });
     if (saved) {
       restore(saved);
       if (saved.theme === 'dark' || saved.theme === 'sand') document.documentElement.dataset.theme = saved.theme;

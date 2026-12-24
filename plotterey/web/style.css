@@ -931,6 +931,13 @@ dialog form {
   pointer-events: none;
 }
 
+#status button {
+  pointer-events: auto;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 #status .bad {
   color: var(--bad);
   pointer-events: auto;

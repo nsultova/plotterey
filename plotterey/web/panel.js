@@ -45,13 +45,13 @@ export function status() {
   if (!server.online) words.push('<span class="bad">Plotterey is not running</span>');
   else if (server.simulated) words.push('<span>Simulated</span>');
   else if (!server.connected) words.push(`<span${server.problem ? ' class="bad"' : ''}>${escapeHtml(server.problem || 'No plotter')}</span>`);
+  if (state.conflict) words.push('<span>Changed in another tab</span><button id="loadnewer" type="button">Load it</button>');
   const problem = state.saveProblem || state.photoProblem; // a photo that could not be kept stays shown
   if (problem) words.push(`<span class="bad" title="${escapeHtml(problem)}">Not saved</span>`);
   const html = words.join('');
   const e = $('#status');
   if (e.html !== html) { e.html = html; e.innerHTML = html; }
-  const job = server.job;
-  $('#lifthand').hidden = !(job?.lift_by_hand && state.run?.mode === 'plot' && !state.liftedByHand);
+  $('#lifthand').hidden = !(server.lift_by_hand && !state.liftedByHand);
 }
 
 // Side panel
@@ -176,33 +176,30 @@ export function bar() {
 }
 
 function plotBar(job, set, say, clock) {
-  const left = $('#pens'), run = state.run;
+  const left = $('#pens');
   if (!job) {
-    // Sent, not started yet, or ending.
-    set('Abort', 'Pause', false, false, 'abort', 'pause');
+    // Sent, not started yet.
+    set('Abort', 'Pause', true, false, 'abort', 'pause');
     left.innerHTML = clock;
     return;
   }
-  const ending = run.ending;
-  if (job.state === 'error') {
-    const reason = !server.connected ? 'Connect the plotter' : !server.homed ? 'Set Home first' : '';
-    if (!reason && isPainting() && !state.aligned) set('End', 'Align', !ending, !ending, 'end', 'align');
-    else set('End', 'Continue', !ending, !reason && !ending, 'end', 'resume');
-    $('#go').title = reason;
-    if (!server.connected) say(job.error || 'Connect the plotter', 'bad');
-    else if (!server.homed) say(HOME_HINT);
-    else if (isPainting() && !state.aligned) say('Align the corners again');
-    else say('Ready to continue');
-  } else if (job.state === 'swapping') {
-    set('Abort', 'Continue', !ending, !ending, 'abort', 'resume');
-    left.innerHTML = '<span id="say">Swap the pen</span>' + jobPen(job);
-  } else if (job.state === 'paused') {
-    set('Abort', 'Continue', !ending, !ending, 'abort', 'resume');
-    left.innerHTML = '<span id="say">Paused</span>' + clock;
-  } else {
-    set('Abort', 'Pause', !ending, !ending, 'abort', 'pause');
+  if (job.state === 'plotting') {
+    set('Abort', 'Pause', true, true, 'abort', 'pause');
     left.innerHTML = jobPen(job) + clock;
+    return;
   }
+  // Resting: paused, swapping or after an error. The buttons follow the server's state only.
+  const reason = !server.connected ? 'Connect the plotter' : !server.homed ? 'Set Home first' : '';
+  const sure = state.aligned && !!server.home && state.alignedHome === server.home;
+  const mustAlign = !reason && job.needs_placement && isPainting() && !sure;
+  set(job.state === 'error' ? 'End' : 'Abort', mustAlign ? 'Align' : 'Continue', true, !reason, 'abort', mustAlign ? 'align' : 'resume');
+  $('#go').title = reason;
+  if (!server.connected) say(job.error || 'Connect the plotter', 'bad');
+  else if (!server.homed) say(HOME_HINT);
+  else if (mustAlign) say('Align the corners again');
+  else if (job.state === 'error') say('Ready to continue');
+  else if (job.state === 'swapping') left.innerHTML = '<span id="say">Swap the pen</span>' + jobPen(job);
+  else left.innerHTML = '<span id="say">Paused</span>' + clock;
 }
 
 /** The clock and the preview's slider. */

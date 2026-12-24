@@ -58,6 +58,7 @@ class Site:
             (personal / "signature").mkdir(parents=True)
             (personal / "signature" / "signature.svg").write_text(SIGNATURE)
         self.data = folder / "data"
+        self.hovering: list[list[int]] = []  # parts of board.travels made while aligning, at a height set by eye
         controller = Controller(lambda: Ebb(self.board), simulated=True)
         app = create_app(controller, TOKEN, WEB, self.data, personal)
         listener = socket.socket()
@@ -169,6 +170,20 @@ class Page:
         node = await self.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": "#file"})
         await self.send("DOM.setFileInputFiles", {"nodeId": node["nodeId"], "files": [str(p) for p in paths]})
 
+    async def drag(self, selector: str, dy: float) -> None:
+        """Drag with the real mouse, straight down by dy pixels."""
+        x, y = await self.js(f"""(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+            return [r.x + r.width / 2, r.y + r.height / 2] }})()""")
+        mouse = lambda kind, y_, buttons: self.send("Input.dispatchMouseEvent",
+                                                    {"type": kind, "x": x, "y": y_, "button": "left", "buttons": buttons, "clickCount": 1})
+        await mouse("mousePressed", y, 1)
+        for step in range(1, 6):
+            await mouse("mouseMoved", y + dy * step / 5, 1)
+        await mouse("mouseReleased", y + dy, 0)
+
+    async def escape(self) -> None:
+        await self.js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+
     async def bar(self) -> str:
         return await self.js("document.querySelector('footer').innerText.replace(/\\s+/g, ' ')")
 
@@ -198,15 +213,33 @@ class Page:
         await self._socket.close()
 
 
+def check_travels(site) -> None:
+    """Over the whole run, the pen never travelled lower than a pen lifts, except while hovering to align."""
+    lowest = servo_value(10)  # every pen in these tests lifts at least this high
+    skip = {i for start, end in site.hovering for i in range(start, end)}
+    low = [(i, servo) for i, (servo, mm) in enumerate(site.board.travels) if mm > 0 and servo < lowest and i not in skip]
+    assert not low, f"travelled with the pen low: {low[:5]}"
+
+
+def hover_start(site) -> None:
+    site.hovering.append([len(site.board.travels), 10**9])
+
+
+def hover_end(site) -> None:
+    site.hovering[-1][1] = len(site.board.travels)
+
+
 async def part(name, signature, test):
     folder = Path(tempfile.mkdtemp(prefix=f"plotterey-{name}-"))
     site = page = None
     try:
         site = Site(folder, signature)
         page = await Page.open(folder)
+        page.site = site
         await page.go(site.url)
         await test(site, page, folder)
         assert not page.errors, f"errors in the page: {page.errors}"
+        check_travels(site)
         print(f"ok   {name}")
     finally:
         if page:
@@ -270,10 +303,18 @@ async def plot_flow(site, page, folder):
         assert not other.errors, other.errors
     finally:
         await other.close()
-    await asyncio.sleep(0.8)
+    await asyncio.sleep(0.3)
+    log_drag = len(site.board.log)
+    await page.click("#pens .sw")  # the owner drags Draw while the plot runs: the pen must not follow, now or later
+    await page.wait("!document.querySelector('#wheel').hidden", what="the pen window while plotting")
+    await page.drag("#lift [data-g=down] circle", 40)
+    await page.escape()
     await page.click("#go")  # Pause
     await page.wait("document.querySelector('#say').innerText === 'Paused'", what="paused")
     assert site.board.pen_up, "paused with the pen down"
+    await asyncio.sleep(1)
+    heights = [c for c in site.board.log[log_drag:] if c.startswith("SC,11")]
+    assert not heights, f"a height wished while plotting was carried out later: {heights}"
     drawn_when_paused = sum(map(len, site.board.drawn))
     await asyncio.sleep(0.4)
     assert sum(map(len, site.board.drawn)) == drawn_when_paused, "drawing went on while paused"
@@ -344,7 +385,15 @@ async def looks(site, page, folder):
         await asyncio.sleep(0.05)
     else:
         raise AssertionError("Test did not touch the paper")
-    await page.js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    await asyncio.sleep(0.6)
+    after_test = len(site.board.log)
+    await page.escape()
+    for _ in range(60):
+        if f"SC,4,{servo_value(17)}" in site.board.log[after_test:]:
+            break
+        await asyncio.sleep(0.05)
+    else:
+        raise AssertionError("the pen was not lifted again when the pen window closed")
     await page.files([SAMPLES / "shapes.svg", SAMPLES / "two-pens.svg"])
     await page.wait("document.querySelectorAll('#layers .layer').length === 4", what="four layers")
     toast = await page.js("document.querySelector('#toast').innerText")
@@ -390,6 +439,20 @@ async def looks(site, page, folder):
     await page.screenshot(shots / "plotterey-dark-size.png")
     await page.click("#dok")
     await page.wait("document.querySelector('#dim').innerText === '45 × 30 cm'", what="the painting from the dialog")
+    # The cable is pulled while Test has the pen down, with no plot running.
+    seen = []
+    site.board.on_command = lambda text: (seen.append(text), any(t.startswith("SP,0") for t in seen[:-1]) and site.board.unplug())
+    await page.click("#sigslot .sw")
+    await page.wait("!document.querySelector('#wheel').hidden")
+    await page.click("#dip")
+    await page.wait("!document.querySelector('#lifthand').hidden", what="'Lift the pen by hand' outside a plot")
+    await page.click("#lifted")
+    site.board.on_command = None
+    site.board._unplugged = False
+    await page.wait(f"document.querySelector('#pens').innerText.includes({json.dumps(HOME_HINT)})", what="the Home step")
+    await page.click("#home")
+    await page.wait("!!document.querySelector('#est')", what="Home set")
+    assert await page.js("document.querySelector('#lifthand').hidden")
     print(f"     screenshots in {shots}")
 
 
@@ -426,6 +489,7 @@ async def saved(site, page, folder):
     await page.click("#go")
     await page.wait("document.querySelector('#say').innerText === 'Not aligned yet'", what="the dry-run offer")
     await page.js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    hover_start(site)
     await page.click("#ring")
     await page.wait("document.querySelector('#pad').style.display === 'block'", what="the alignment pad")
     assert await page.js("document.querySelector('#say').innerText") == "Hover over the corner"
@@ -434,8 +498,11 @@ async def saved(site, page, folder):
     start = await page.js("document.querySelector('#hoverheight').innerText")
     await page.click("#lower")
     await page.wait(f"document.querySelector('#hoverheight').innerText !== {json.dumps(start)}", what="a lower pen")
-    lowered = await page.js("document.querySelector('#hoverheight').innerText")
-    assert float(start.split()[0]) - float(lowered.split()[0]) == 0.5, (start, lowered)
+    first = await page.js("document.querySelector('#hoverheight').innerText")
+    assert (start, first) == ("17.0 mm", "10.0 mm"), f"the first lower should go to the pen's lift height: {start}, {first}"
+    await page.click("#lower")
+    await page.wait("document.querySelector('#hoverheight').innerText === '9.5 mm'", what="then half a millimetre")
+    lowered = "9.5 mm"
     await page.click("[data-j='1,0']")
     await asyncio.sleep(0.4)
     assert await page.js("document.querySelector('#hoverheight').innerText") == lowered, "a nudge changed the height"
@@ -444,6 +511,8 @@ async def saved(site, page, folder):
     await page.wait("document.querySelector('#pad').style.display === 'block'", what="the pad at the edge")
     await page.click("#yes")
     await page.wait("document.querySelector('#go').innerText === 'Plot' && !document.querySelector('#ring')", what="aligned")
+    await asyncio.sleep(0.5)
+    hover_end(site)
     assert site.board.drawn == [], "aligning drew something"
     await asyncio.sleep(0.8)
     await page.reload()
@@ -468,6 +537,26 @@ async def saved(site, page, folder):
     finally:
         site.data.chmod(0o700)
     await page.wait("!document.querySelector('#status').innerText.includes('Not saved')", 10, "saving again")
+    # Another tab saves in between: this one must not overwrite it, and offers the newer work.
+    other = await Page.open(folder / "second")
+    try:
+        await other.go(site.url)
+        await other.wait("document.querySelectorAll('#layers [data-sel]').length === 2")
+        await page.click("#theme")
+        await asyncio.sleep(0.8)
+        theme = json.loads((site.data / "project.json").read_text())["theme"]
+        await other.click("[data-hide]")
+        await other.wait("document.querySelector('#status').innerText.includes('Changed in another tab')", what="the calm conflict note")
+        await other.screenshot(SHOTS / f"plotterey-{await other.js('document.documentElement.dataset.theme')}-conflict.png")
+        await other.click("#theme")  # the other theme too; still nothing is saved over the newer work
+        await other.screenshot(SHOTS / f"plotterey-{await other.js('document.documentElement.dataset.theme')}-conflict.png")
+        assert not await other.overflow(), f"conflict: {await other.overflow()}"
+        assert json.loads((site.data / "project.json").read_text())["theme"] == theme, "the other tab overwrote newer work"
+        await other.click("#status button")
+        await other.wait(f"document.documentElement.dataset.theme === {json.dumps(theme)} && !document.querySelector('#status').innerText.includes('Changed')",
+                         what="the newer work loaded")
+    finally:
+        await other.close()
 
 
 async def unplugged(site, page, folder):
@@ -509,6 +598,18 @@ async def unplugged(site, page, folder):
     screen = await page.js(SCREEN_STROKES)
     worst = max(near_line(p, screen) for line in site.board.drawn for p in line)
     assert worst <= 0.02, f"after continuing, a drawn point is {worst:.4f} mm off"
+    # Abort: at no moment are both buttons out of use.
+    await page.click("#go")
+    await page.wait("document.querySelector('#go').innerText === 'Pause'", what="plotting again")
+    await asyncio.sleep(0.5)
+    await page.click("#alt")  # Abort
+    for _ in range(80):
+        both = await page.js("document.querySelector('#go').disabled && document.querySelector('#alt').disabled")
+        assert not both, "both buttons disabled after Abort"
+        if await page.js("document.querySelector('#go').innerText === 'Plot'"):
+            break
+        await asyncio.sleep(0.03)
+    await page.wait("document.querySelector('#go').innerText === 'Plot'", 10, "the plot ended")
 
 
 async def nudges(page, button: str, times: int) -> None:
@@ -519,6 +620,8 @@ async def nudges(page, button: str, times: int) -> None:
 
 async def align(page, right: int, down: int, edge: int) -> None:
     """Hover over the corner, moved by whole mm, then over the edge, moved up or down."""
+    site = page.site
+    hover_start(site)
     await page.wait("document.querySelector('#pad').style.display === 'block'", what="the alignment pad")
     await nudges(page, "1,0", right)
     await nudges(page, "0,1", down)
@@ -527,6 +630,8 @@ async def align(page, right: int, down: int, edge: int) -> None:
     await page.wait("document.querySelector('#pad').style.display === 'block'", what="the pad at the edge")
     await nudges(page, "0,1" if edge > 0 else "0,-1", abs(edge))
     await page.click("#yes")
+    await asyncio.sleep(0.5)
+    hover_end(site)
 
 
 async def realign(site, page, folder):
@@ -547,6 +652,22 @@ async def realign(site, page, folder):
     first = await page.js(SCREEN_STROKES)
     await page.click("#go")
     await page.wait("document.querySelector('#go').innerText === 'Pause'", what="plotting")
+    # Paused, then Home set again: the painting must be aligned again before it can continue.
+    await asyncio.sleep(0.4)
+    await page.click("#go")
+    await page.wait("document.querySelector('#say')?.innerText === 'Paused'", what="paused")
+    await page.click("#rehome")
+    await page.click("#go")  # Release
+    await page.wait(f"document.querySelector('#say').innerText === {json.dumps(HOME_HINT)}", what="the Home step")
+    site.board.where = (0, 0)
+    await page.click("#home")
+    await page.wait("document.querySelector('#go').innerText === 'Align' && !document.querySelector('#go').disabled",
+                    what="Align, not Continue, for the paused painting")
+    await page.click("#go")
+    await align(page, right=5, down=3, edge=2)
+    await page.wait("document.querySelector('#go').innerText === 'Continue' && !document.querySelector('#go').disabled", what="Continue")
+    await page.click("#go")
+    await page.wait("document.querySelector('#go').innerText === 'Pause'", what="plotting again")
     for _ in range(600):  # unplug in the middle of a line
         if not site.board.pen_up and site.board.drawn and len(site.board.drawn[-1]) > 3:
             break

@@ -109,8 +109,8 @@ def main() -> int:
     app = create_app(controller, token, HERE / "web", data, HERE.parent / "personal")
     note.touch(mode=0o600)
     note.write_text(json.dumps({"url": url}))
-    print("Plotterey:", url)
-    print("Press Ctrl+C to quit.")
+    print("Plotterey:", url, flush=True)
+    print("Press Ctrl+C to quit.", flush=True)
     if not args.no_browser:
         threading.Timer(0.7, webbrowser.open, [url]).start()
     try:

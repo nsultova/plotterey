@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  alignmentShift, canvasSize, chooseTurn, footprint, fromWorld, toWorld, cornerToWorld, REACH, rotate,
+  alignmentEdge, canvasSize, chooseTurn, footprint, fromWorld, toWorld, cornerToWorld, REACH, rotate, tiltBetween,
 } from '../../plotterey/web/geometry.js';
 import { sizeInName } from '../../plotterey/web/photo.js';
 import { groupPasses } from '../../plotterey/web/layers.js';
@@ -101,15 +101,20 @@ test('the plan timeline gives the position at any moment', () => {
   close(positionAt(events, 9), [20, 10]);
 });
 
-test('a new alignment moves what is left of a plot onto the work where it lies now', () => {
-  for (const turn of TURNS) {
-    const before = { size: [400, 250], turn, tilt: 2.5, offset: [12, 7] };
-    const after = { size: [400, 250], turn, tilt: -4, offset: [3.5, 19] };
-    const shift = alignmentShift(before, after);
-    for (const p of [[0, 0], [400, 250], [120, 33]]) {
-      const old = toWorld(p, before), moved = rotate(old, shift.angle);
-      close([moved[0] + shift.x, moved[1] + shift.y], toWorld(p, after), 1e-9);
-    }
+test('a wide painting is aligned along an edge within reach, and the tilt follows the confirmed point', () => {
+  const tilt = 3, width = 600; // the real canvas is 600 mm wide and lies 3° crooked
+  for (const x of [0, 60, 100]) {
+    const corner = [x, 20], length = alignmentEdge(corner, width);
+    assert.ok(corner[0] + length <= REACH[0] + 1e-9 && length > 0, `edge ${length} from ${x}`);
+    // The owner moves the second point up or down until it is over the real edge.
+    const confirmed = [corner[0] + length, corner[1] + length * Math.tan(tilt * Math.PI / 180)];
+    const found = tiltBetween(corner, confirmed);
+    const place = { size: [width, 400], turn: 0, tilt: found, offset: corner };
+    // Where the canvas edge meets the far end of the reach, on screen and in real life.
+    const along = (REACH[0] - x) / Math.cos(tilt * Math.PI / 180);
+    const real = [x + along * Math.cos(tilt * Math.PI / 180), 20 + along * Math.sin(tilt * Math.PI / 180)];
+    close(toWorld([along, 0], place), real, 0.1);
   }
-  assert.deepEqual(alignmentShift({ tilt: 1, offset: [2, 3] }, { tilt: 1, offset: [2, 3] }), { angle: 0, x: 0, y: 0 });
+  assert.equal(alignmentEdge([0, 0], 297), 297);
+  assert.equal(alignmentEdge([10, 0], 600), 400);
 });

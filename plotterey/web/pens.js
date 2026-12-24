@@ -10,7 +10,7 @@ const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const LIFT_TRAVEL = 17;
 
-const C = { layer: null, h: 0, s: 0, v: 1, shown: null, dragging: null };
+const C = { layer: null, h: 0, s: 0, v: 1, shown: null, dragging: null, moved: false };
 let hooks = { changed() {}, kept() {} };
 
 function hsv(hex) {
@@ -32,37 +32,57 @@ export function penMayMove() {
   return server.connected && !server.busy && !jobBusy && state.run?.mode !== 'dry';
 }
 
-// Heights are sent one at a time; the newest wish wins.
-let wanted = null, sent = null, sentAt = 0;
+// Heights are sent one at a time, only as the answer to what the owner does right now:
+// a wish that cannot be carried out at once is dropped, never kept for later.
+const WISH_LASTS = 600; // ms
+let wanted = null, wantedAt = 0, sent = null, sentAt = 0, situation = '';
 
 export function setHeight(mm) {
+  if (!penMayMove()) { wanted = null; return false; }
   wanted = clamp(Math.round(mm * 10) / 10, 0, LIFT_TRAVEL);
+  wantedAt = performance.now();
   sendHeight();
+  return true;
 }
 
 function sendHeight() {
-  if (wanted === null || !penMayMove()) return;
-  const waiting = sent !== null && performance.now() - sentAt < 2000;
-  if (waiting) return;
+  if (wanted === null) return;
+  if (!penMayMove() || performance.now() - wantedAt > WISH_LASTS) { wanted = null; return; }
+  if (sent !== null && performance.now() - sentAt < 2000) return; // the newest wish follows when this one is done
   if (wanted === server.height) { wanted = null; return; }
   sent = wanted;
   sentAt = performance.now();
-  send('height', { mm: wanted });
+  wanted = null;
+  C.moved = true;
+  send('height', { mm: sent });
 }
+
+/** A height is still on its way: the plotter is not free yet. */
+export const heightUnderWay = () => sent !== null && performance.now() - sentAt < 2000;
 
 /** Call with every state from the server. */
 export function onServerState() {
-  if (sent !== null && !server.busy && server.height === sent) {
-    sent = null;
-    if (wanted === server.height) wanted = null;
-  }
-  if (!server.connected) sent = wanted = null;
+  const now = JSON.stringify([server.connected, server.home, server.job?.id, server.job?.state]);
+  if (now !== situation) { situation = now; wanted = sent = null; } // a new situation cancels every wish
+  if (sent !== null && !server.busy && server.height === sent) sent = null;
   sendHeight();
   if (penWindowOpen() && !C.dragging) drawLift();
 }
 
 export const penWindowOpen = () => !$('#wheel').hidden;
-export const closePen = () => { $('#wheel').hidden = true; };
+/** Close the pen window. If the pen was moved from it, it goes up again, unless lift is false. */
+export function closePen(lift = true) {
+  const wheel = $('#wheel');
+  if (wheel.hidden) return;
+  wheel.hidden = true;
+  if (C.moved && lift && penMayMove()) {
+    wanted = null;
+    sent = LIFT_TRAVEL;
+    sentAt = performance.now();
+    send('height', { mm: LIFT_TRAVEL });
+  }
+  C.moved = false;
+}
 
 function paint(withText = true) {
   const colour = hexOf(C), angle = radians(C.h);
@@ -109,7 +129,7 @@ function keep() {
 export function openPen(button) {
   const wheel = $('#wheel'), layer = layerById(button.dataset.pick);
   if (!layer) return;
-  if (!wheel.hidden && C.layer === layer) { wheel.hidden = true; return; }
+  if (!wheel.hidden && C.layer === layer) { closePen(); return; }
   remember();
   C.layer = layer;
   C.shown = null;
@@ -125,6 +145,7 @@ export function openPen(button) {
 async function test() {
   const pen = C.layer.pen;
   if (penMayMove()) {
+    C.moved = true;
     send('test_pen', { pen: { tip: pen.tip, up: pen.up, down: pen.down } });
     return;
   }

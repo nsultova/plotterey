@@ -84,13 +84,8 @@ export function machineToCanvasTransform(place) {
   return `matrix(${ia} ${ib} ${ic} ${id} ${-(ia * o[0] + ic * o[1])} ${-(ib * o[0] + id * o[1])})`;
 }
 
-/**
- * How work placed with one alignment moves when the canvas is aligned again:
- * new = rotate(old, angle) + (x, y), in machine mm. Turn and size stay the same.
- */
-export function alignmentShift(from, to) {
-  const angle = to.tilt - from.tilt, turned = rotate(from.offset, angle);
-  const x = to.offset[0] - turned[0], y = to.offset[1] - turned[1];
-  const tidy = v => (Math.abs(v) < 1e-9 ? 0 : v);
-  return { angle: tidy(angle), x: tidy(x), y: tidy(y) };
-}
+/** How far along the back edge to point at: as far as the canvas goes, at most 400 mm, within reach. */
+export const alignmentEdge = (first, width) => Math.max(1, Math.min(width, 400, REACH[0] - first[0]));
+
+/** The tilt of the back edge, from the two points actually confirmed. */
+export const tiltBetween = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
