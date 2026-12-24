@@ -1,6 +1,6 @@
 # Plotterey: design
 
-Status: reviewed, waiting for the owner's approval
+Status: approved 2026-12-24
 Reference mockup: `docs/mockups/studio.template.html` (build with `python3 docs/mockups/build.py`)
 
 ## Why
