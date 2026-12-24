@@ -104,6 +104,8 @@ class FakeBoard:
         self._queue(ms)
         self.motors_on = True
         self.steps = (self.steps[0] + a, self.steps[1] + b)
+        if self._no_power:  # the board keeps counting, but nothing moves
+            return None
         self.where = (self.where[0] + a, self.where[1] + b)
         if not self.pen_up and (a or b):
             self.drawn[-1].append(from_steps(*self.where))

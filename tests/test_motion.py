@@ -122,3 +122,47 @@ def test_order_keeps_very_large_files_in_file_order():
     strokes = [[(float(7100 - i), 0.0), (float(7100 - i), 1.0)] for i in range(7001)]
     ordered = order_strokes(strokes, (0, 0))
     assert [s[0][0] for s in ordered] == [s[0][0] for s in strokes]
+
+
+def circle(radius, step=0.1):
+    n = max(12, int(2 * math.pi * radius / step))
+    return [
+        (50 + radius * math.cos(2 * math.pi * i / n), 50 + radius * math.sin(2 * math.pi * i / n))
+        for i in range(n + 1)
+    ]
+
+
+def travelled_line(path, speed=60, accel=1016):
+    a, b = to_steps(path[0])
+    line = [from_steps(a, b)]
+    for s in Trajectory(path, speed, accel).slices((a, b)):
+        a, b = a + s.a, b + s.b
+        line.append(from_steps(a, b))
+    return line
+
+
+@pytest.mark.parametrize("radius", [0.3, 1, 3, 20])
+def test_small_curves_stay_round(radius):
+    path = circle(radius)
+    line = travelled_line(path)
+    assert max(distance_to_path(p, line) for p in path) < 0.03
+
+
+def test_corners_stay_sharp():
+    path = [(0, 0), (10, 0), (10, 10), (3, 1), (20, 1)]
+    line = travelled_line(path)
+    assert max(distance_to_path(p, line) for p in path) < 0.03
+
+
+def test_tight_curves_are_drawn_slower():
+    # 60 mm/s around a 1 mm radius would need 3.5 times the allowed acceleration
+    move = Trajectory(circle(1), 60, 1016)
+    assert max(move.speed_at(move.duration * i / 200) for i in range(200)) < 1.1 * math.sqrt(1016)
+    wide = Trajectory(circle(20), 60, 1016)
+    assert max(wide.speed_at(wide.duration * i / 200) for i in range(200)) == pytest.approx(60)
+
+
+def test_slices_are_long_enough_for_the_usb_connection():
+    for path in PATHS[:50] + [circle(0.3)]:
+        slices = list(Trajectory(path, 60, 1016).slices(to_steps(path[0])))
+        assert all(s.ms >= 5 for s in slices[:-1])

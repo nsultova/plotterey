@@ -1,0 +1,262 @@
+"""Plots: pen passes, pausing, swapping pens, aborting, and carrying on after a problem."""
+
+import threading
+from dataclasses import dataclass, field
+
+from plotterey.ebb import EbbError, EbbLost
+from plotterey.machine import (
+    DRAW,
+    TRAVEL,
+    Machine,
+    NotHomed,
+    Pen,
+    PositionLost,
+    PowerLost,
+    clamp_path,
+    pen_seconds,
+)
+from plotterey.motion import Point, Trajectory, order_strokes
+
+DRY_RUN = (100.0, 1016.0)
+# mm. After an error the last movements may not have happened: up to 50 ms are still queued,
+# and a power cut is noticed up to 150 ms late.
+RESTART_EARLIER = 3.0
+RESTART_EARLIER_AFTER_POWER_CUT = 12.0
+RESTING = {"paused", "swapping", "error"}
+
+
+@dataclass
+class Pass:
+    """Everything one pen draws."""
+
+    pen: Pen
+    color: str
+    name: str
+    strokes: list[list[Point]]
+
+
+@dataclass
+class Event:
+    """One movement of the plan. `pen` is the index of the pass."""
+
+    pen: int
+    up: bool
+    pts: list[Point]
+    t0: float
+    t1: float
+
+
+@dataclass
+class Plan:
+    passes: list[Pass]
+    events: list[Event] = field(default_factory=list)
+    marks: list[float] = field(default_factory=list)
+    drawing: list[list[Event]] = field(default_factory=list)  # per pass, one event per stroke
+
+    @property
+    def total(self) -> float:
+        return self.events[-1].t1 if self.events else 0.0
+
+    def as_dict(self) -> dict:
+        return {
+            "total": self.total,
+            "marks": self.marks,
+            "passes": [{"name": p.name, "color": p.color, "tip": p.pen.tip} for p in self.passes],
+            "events": [
+                {
+                    "pen": e.pen,
+                    "up": e.up,
+                    "pts": [[round(x, 3), round(y, 3)] for x, y in e.pts],
+                    "t0": round(e.t0, 3),
+                    "t1": round(e.t1, 3),
+                }
+                for e in self.events
+            ],
+        }
+
+
+def plan(passes: list[Pass], start: Point, park: Point) -> Plan:
+    """Decide the order of all lines and when each is drawn. Preview and plot both use this."""
+    result = Plan([])
+    here, now = start, 0.0
+
+    def add(index: int, up: bool, pts: list[Point], extra: float) -> Event:
+        nonlocal here, now
+        took = Trajectory(pts, *(TRAVEL if up else DRAW)).duration + extra
+        event = Event(index, up, pts, now, now + took)
+        result.events.append(event)
+        here, now = pts[-1], event.t1
+        return event
+
+    for index, item in enumerate(passes):
+        strokes = [clamp_path([tuple(p) for p in s], item.name) for s in item.strokes if s]
+        if index:
+            add(index - 1, True, [here, park], 0)
+        strokes = order_strokes(strokes, here)
+        result.passes.append(Pass(item.pen, item.color, item.name, strokes))
+        result.marks.append(now)
+        result.drawing.append([])
+        change = pen_seconds(item.pen)
+        for stroke in strokes:
+            add(index, True, [here, stroke[0]], change)
+            result.drawing[-1].append(add(index, False, stroke, change))
+    if passes:
+        add(len(passes) - 1, True, [here, park], 0)
+    return result
+
+
+class Job:
+    """One plot. `work` runs until the job rests or ends; everything else returns at once.
+
+    While the job rests (paused, swapping, error) the machine is free for other movements.
+    """
+
+    def __init__(self, machine: Machine, plan: Plan, park: Point):
+        self.machine = machine
+        self.plan = plan
+        self.state = "plotting"
+        self._park = park
+        self._stop = threading.Event()
+        self._aborting = False
+        self._pass = 0
+        self._stroke = 0
+        self._rest: list[Point] | None = None  # what is left of an interrupted line
+        self._current: Trajectory | None = None  # the line being drawn right now
+        self._error: str | None = None
+        self._lift_by_hand = False
+
+    # From any thread
+
+    def pause(self) -> None:
+        if self.state == "plotting":
+            self._stop.set()
+
+    def abort(self) -> None:
+        """Ends the job. If it is resting, call `work` to bring the pen home."""
+        if self.state in RESTING | {"plotting"}:
+            self._aborting = True
+            self._stop.set()
+
+    def set_park(self, point: Point) -> None:
+        [self._park] = clamp_path([point], "The resting spot")
+
+    def resume(self, machine: Machine | None = None) -> None:
+        """Get ready to carry on. A new connection brings a new machine."""
+        if self.state not in RESTING:
+            return
+        if not (machine or self.machine).homed:
+            raise NotHomed("Set Home first")
+        self.machine = machine or self.machine
+        self._error, self._lift_by_hand = None, False
+        self._stop.clear()
+        self.state = "plotting"
+
+    def snapshot(self) -> dict:
+        item = self.plan.passes[self._pass] if self._pass < len(self.plan.passes) else None
+        return {
+            "state": self.state,
+            "pass": self._pass,
+            "passes": len(self.plan.passes),
+            "name": item.name if item else None,
+            "color": item.color if item else None,
+            "t": self._time(),
+            "total": self.plan.total,
+            "error": self._error,
+            "lift_by_hand": self._lift_by_hand,
+        }
+
+    def _time(self) -> float:
+        if self._pass >= len(self.plan.passes):
+            return self.plan.total
+        strokes = self.plan.drawing[self._pass]
+        if self._stroke >= len(strokes):
+            return strokes[-1].t1 if strokes else self.plan.marks[self._pass]
+        event = strokes[self._stroke]
+        current, rest = self._current, self._rest
+        if current is not None:
+            left = current.length - self.machine.travelled
+        elif rest is not None:
+            left = Trajectory(rest, *DRAW).length
+        else:
+            return event.t0
+        whole = Trajectory(event.pts, *DRAW).length
+        return event.t1 - (event.t1 - event.t0) * (left / whole if whole else 1)
+
+    # On the machine's thread
+
+    def work(self) -> None:
+        try:
+            if not self._aborting:
+                self.machine.clear_button()
+            self._work()
+        except (EbbError, PositionLost, NotHomed) as problem:
+            self._fail(problem)
+
+    def _work(self) -> None:
+        while self._pass < len(self.plan.passes) and not self._aborting:
+            item = self.plan.passes[self._pass]
+            if self._stroke < len(item.strokes):
+                self._draw(item.pen, item.strokes[self._stroke])
+                if self._stroke < len(item.strokes) and self._stop.is_set():
+                    break
+                continue
+            self._stop.clear()  # a pause at the very end is the pen swap itself
+            self._pass, self._stroke = self._pass + 1, 0
+            self.machine.go(self._park, self._stop)
+            self.machine.verify()
+            if self._pass < len(self.plan.passes) and not self._aborting:
+                self.state = "swapping"
+                return
+        if self._aborting:
+            self._stop.clear()
+            if self.machine.homed:
+                self.machine.go(self._park, self._stop)
+            self.state = "aborted"
+        elif self._pass < len(self.plan.passes):
+            self.machine.verify()
+            self.state = "paused"
+        else:
+            self.state = "done"
+
+    def _draw(self, pen: Pen, stroke: list[Point]) -> None:
+        """Draw one line, or what is left of it. A pause leaves the remainder in `_rest`."""
+        path = self._rest or stroke
+        self.machine.go(path[0], self._stop)
+        if self._stop.is_set():
+            return
+        self.machine.lower(pen)
+        line = Trajectory(path, *DRAW)
+        self.machine.travelled = 0.0
+        self._current = line
+        reached = self.machine.run(line, self._stop)
+        self.machine.check_power()  # only then is the line certainly on the paper
+        self._rest = line.rest(reached) if reached < line.length else None
+        self._current = None
+        if self._rest is None:
+            self._stroke += 1
+        self.machine.lift(pen)
+
+    def _fail(self, problem: Exception) -> None:
+        was_down = self.machine.pen_down
+        if self._current is not None:
+            power_cut = isinstance(problem, PowerLost)
+            back = RESTART_EARLIER_AFTER_POWER_CUT if power_cut else RESTART_EARLIER
+            self._rest = self._current.rest(max(0.0, self.machine.travelled - back))
+            self._current = None
+        self.machine.emergency_lift()
+        self._error = str(problem)
+        self._lift_by_hand = was_down and isinstance(problem, (EbbLost, PowerLost))
+        self.state = "aborted" if self._aborting else "error"
+
+
+def dry_run(machine: Machine, outlines: list[list[Point]], park: Point, stop: threading.Event) -> None:
+    """Trace outlines with the pen lifted, then go to the resting spot unless stopped."""
+    for outline in outlines:
+        path = clamp_path([tuple(p) for p in outline], "The outline")
+        machine.go(path[0], stop)
+        if stop.is_set():
+            return
+        machine.run(Trajectory(path, *DRY_RUN), stop)
+        if stop.is_set():
+            return
+    machine.go(park, stop)

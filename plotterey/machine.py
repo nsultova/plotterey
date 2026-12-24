@@ -25,8 +25,7 @@ SERVO_FAST = 2157  # units per 24 ms: the full travel in 200 ms
 SERVO_SLOW = SERVO_FAST // 4
 
 LOWEST_VOLTAGE = 250  # as reported by the board; about 300 when powered
-SLICES_PER_BUTTON_CHECK = 6
-SLICES_PER_POWER_CHECK = 40
+MS_PER_CHECK = 150  # how often the button and the motor power are checked while moving
 
 
 class NotHomed(Exception):
@@ -67,6 +66,11 @@ def _servo_wait(mm: float) -> int:
     return 0 if mm == 0 else math.ceil(45 + 2.69 * 100 * abs(mm) / LIFT_TRAVEL)
 
 
+def pen_seconds(pen: Pen) -> float:
+    """How long lifting or lowering this pen takes."""
+    return _servo_wait(pen.up - pen.down) / 1000
+
+
 def clamp_path(path: list[Point], name: str) -> list[Point]:
     clamped = []
     for x, y in path:
@@ -86,13 +90,18 @@ class Machine:
         self._pen = DEFAULT_PEN
         self._height: float | None = None  # unknown until the first lift
         self._down = False
-        self._slices = 0
+        self._since_check = 0  # ms of movement
+        self.travelled = 0.0  # mm along the path of the latest run
         self.homed = False
         self._send(f"SC,10,{SERVO_FAST}")
 
     @property
     def position(self) -> Point:
         return from_steps(*self._steps)
+
+    @property
+    def pen_down(self) -> bool:
+        return self._down
 
     # Home
 
@@ -176,17 +185,23 @@ class Machine:
             raise ValueError(f"The path starts at {start}, but the pen is at {self.position}")
         if self.button_pressed():
             stop.set()
-        t = 0.0
+        t = self.travelled = 0.0
         for piece in trajectory.slices(self._steps):
             if stop.is_set():
                 braking = trajectory.brake(t)
                 for last in braking.slices(self._steps):
                     self._move(last)
-                return trajectory.distance(t) + braking.length
+                self.travelled = trajectory.distance(t) + braking.length
+                return self.travelled
             self._move(piece)
             t += piece.ms / 1000
-            if self._slices % SLICES_PER_BUTTON_CHECK == 0 and self.button_pressed():
-                stop.set()
+            self.travelled = trajectory.distance(t)
+            if self._since_check >= MS_PER_CHECK:
+                self._since_check = 0
+                self.check_power()
+                if self.button_pressed():
+                    stop.set()
+        self.travelled = trajectory.length
         return trajectory.length
 
     def button_pressed(self) -> bool:
@@ -199,9 +214,7 @@ class Machine:
     def _move(self, piece: Slice) -> None:
         self._send(f"SM,{piece.ms},{piece.a},{piece.b}")
         self._steps = (self._steps[0] + piece.a, self._steps[1] + piece.b)
-        self._slices += 1
-        if self._slices % SLICES_PER_POWER_CHECK == 0:
-            self.check_power()
+        self._since_check += piece.ms
 
     def _require_home(self) -> None:
         if not self.homed:

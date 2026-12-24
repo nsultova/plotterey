@@ -11,12 +11,13 @@ Point = tuple[float, float]
 
 STEPS_PER_MM = 80
 MAX_STEP_RATE = 24995
-SLICE_MS = 25
+SLICE_MS = (25, 18, 12, 8, 5)  # the longest that stays true to the path is used
+TRUE_TO_PATH = 0.015  # mm
 CORNER_DEVIATION = 0.02  # mm; how far a rounded corner could stray, sets the corner speed
 KEEP_ORDER_ABOVE = 7000
 
 # Planned a little below the board's limit: rounding to whole steps can add one step per slice.
-_PLANNED_STEP_RATE = MAX_STEP_RATE - 2 * 1000 / SLICE_MS
+_PLANNED_STEP_RATE = MAX_STEP_RATE - 2 * 1000 / SLICE_MS[-1]
 
 
 def to_steps(p: Point) -> tuple[int, int]:
@@ -71,7 +72,7 @@ class Trajectory:
         ]
         nodes = [0.0] * (n + 1)
         for i in range(1, n):
-            nodes[i] = min(limits[i - 1], limits[i], self._corner_speed(units[i - 1], units[i]))
+            nodes[i] = min(limits[i - 1], limits[i], self._corner_speed(units[i - 1], units[i], min(lengths[i - 1 : i + 1])))
         for i in range(n):
             nodes[i + 1] = min(nodes[i + 1], math.sqrt(nodes[i] ** 2 + 2 * self._accel * lengths[i]))
         for i in reversed(range(n)):
@@ -79,12 +80,15 @@ class Trajectory:
         for i in range(n):
             self._segment(self._distances[i], lengths[i], nodes[i], nodes[i + 1], limits[i])
 
-    def _corner_speed(self, u: Point, v: Point) -> float:
+    def _corner_speed(self, u: Point, v: Point, shortest: float) -> float:
         half = math.sqrt(max(0.0, (1 - (u[0] * v[0] + u[1] * v[1])) / 2))  # sine of half the turn
         opening = math.sqrt(max(0.0, 1 - half * half))
         if opening > 1 - 1e-9:
             return math.inf
-        return math.sqrt(self._accel * CORNER_DEVIATION * opening / (1 - opening))
+        corner = CORNER_DEVIATION * opening / (1 - opening)
+        # Many short segments are a curve: its radius limits the speed, not the single corner.
+        curve = shortest * opening / (2 * half)
+        return math.sqrt(self._accel * max(CORNER_DEVIATION / 4, min(corner, curve)))
 
     def _segment(self, start: float, length: float, v0: float, v1: float, limit: float) -> None:
         a = self._accel
@@ -158,11 +162,29 @@ class Trajectory:
         """Timed steps from t0 on. Each aims at an absolute position, so rounding never adds up."""
         done, t = start, t0
         while t < self.duration:
-            ms = min(SLICE_MS, math.ceil((self.duration - t) * 1000 - 1e-6))
-            t = self.duration if ms < SLICE_MS else t + ms / 1000
+            left = math.ceil((self.duration - t) * 1000 - 1e-6)
+            ms = next((m for m in SLICE_MS if m <= left and self._is_straight(t, t + m / 1000)), None)
+            if ms is None:
+                ms = max(1, min(left, SLICE_MS[-1]))
+            t = self.duration if ms >= left else t + ms / 1000
             target = to_steps(self.at(t))
-            yield Slice(max(1, ms), target[0] - done[0], target[1] - done[1])
+            yield Slice(ms, target[0] - done[0], target[1] - done[1])
             done = target
+
+    def _is_straight(self, t0: float, t1: float) -> bool:
+        """Whether a straight line between two moments stays true to the path."""
+        d0, d1 = self.distance(t0), self.distance(t1)
+        between = self.points[bisect_right(self._distances, d0) : bisect_right(self._distances, d1)]
+        if not between:
+            return True
+        (ax, ay), (bx, by) = self._point(d0), self._point(d1)
+        dx, dy = bx - ax, by - ay
+        size = dx * dx + dy * dy
+        for x, y in between:
+            f = 0 if size == 0 else min(1, max(0, ((x - ax) * dx + (y - ay) * dy) / size))
+            if math.hypot(x - ax - f * dx, y - ay - f * dy) > TRUE_TO_PATH:
+                return False
+        return True
 
 
 def order_strokes(strokes: list[list[Point]], start: Point) -> list[list[Point]]:
