@@ -1,0 +1,280 @@
+"""Everything the browser can ask of the plotter, made safe.
+
+One thread talks to the plotter, so commands can never mix. Requests that make no sense right now
+are refused at once; the others return a future.
+"""
+
+import itertools
+import math
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+
+from plotterey.ebb import Ebb, EbbError, EbbLost
+from plotterey.job import RESTING, Job, Pass, Plan, dry_run, plan
+from plotterey.machine import LIFT_TRAVEL, Machine, NotHomed, OutOfReach, Pen, PositionLost, clamp_path
+from plotterey.motion import Point
+
+NUDGE = 10.0  # mm; shorter moves keep the pen at its hover height
+
+
+class Refused(Exception):
+    """A request that cannot be done now. The text is meant for the person."""
+
+
+class Controller:
+    def __init__(self, open_board: Callable[[], Ebb | None], simulated: bool = False):
+        self._open_board = open_board
+        self._simulated = simulated
+        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plotter")
+        self._machine: Machine | None = None
+        self._job: Job | None = None
+        self._running: str | None = None  # "plot" or "other" while the plotter is occupied
+        self._stop = threading.Event()  # for everything but plots
+        self._work: Future = Future()
+        self._work.set_result(None)
+        self._moves = 0
+        self._plans: tuple[int, Plan] | None = None
+        self._ids = itertools.count(1)
+        self._park: Point = (0.0, 0.0)
+        self._problem: str | None = None
+        self._closed = False
+
+    def state(self) -> dict:
+        machine, job = self._machine, self._job
+        return {
+            "connected": machine is not None,
+            "simulated": self._simulated,
+            "homed": bool(machine and machine.homed),
+            "position": [round(v, 2) for v in machine.position] if machine else None,
+            "height": machine.height if machine else None,
+            "busy": self._running is not None,
+            "park": list(self._park),
+            "problem": self._problem,
+            "job": job.snapshot() if job else None,
+        }
+
+    # Connection
+
+    def tick(self) -> None:
+        """Call about once a second: finds the plotter and notices when it goes away."""
+        if self._closed or self._running:
+            return
+        self._thread.submit(self._look_after_connection).result()
+
+    def _look_after_connection(self) -> None:
+        try:
+            if self._machine:
+                self._guard(self._machine.check_power)
+                return
+            board = self._open_board()
+            if board:
+                machine = Machine(board)
+                machine.release()
+                self._machine = machine
+            self._problem = None
+        except (EbbError, PositionLost) as error:
+            self._problem = str(error)
+
+    def close(self) -> None:
+        """Stop, lift the pen and let go of the plotter."""
+        if self._closed:
+            return
+        self._closed = True
+        self.pause()
+        self._thread.submit(self._let_go).result()
+        self._thread.shutdown()
+
+    def _let_go(self) -> None:
+        if self._machine:
+            try:
+                self._machine.release()
+            except EbbError:
+                pass
+            self._drop()
+
+    def _drop(self) -> None:
+        if self._machine:
+            self._machine.homed = False
+            self._machine.close()
+        self._machine = None
+
+    def _guard(self, action: Callable):
+        try:
+            return action()
+        except EbbLost:
+            self._drop()
+            raise
+
+    # Moving by hand
+
+    def release(self) -> Future:
+        return self._occupy(self._free_machine().release)
+
+    def home(self) -> Future:
+        return self._occupy(self._free_machine().set_home)
+
+    def move(self, x: float, y: float) -> Future:
+        """Bring the pen somewhere. A newer move replaces one still under way."""
+        machine = self._homed_machine()
+        [point] = self._reachable([(x, y)], "This spot")
+        self._stop.set()
+        self._stop = stop = threading.Event()
+        self._moves += 1
+        number = self._moves
+
+        def go():
+            if number == self._moves:
+                near = math.dist(machine.position, point) <= NUDGE
+                machine.clear_button()
+                machine.go(point, stop, keep_height=near)
+
+        return self._thread.submit(self._guard, go)
+
+    def height(self, mm: float) -> Future:
+        machine = self._free_machine()
+        return self._occupy(lambda: machine.set_height(mm))
+
+    def test_pen(self, pen: dict) -> Future:
+        """Touch the surface once, right where the pen is."""
+        machine, pen = self._free_machine(), _pen(pen)
+
+        def dip():
+            machine.lift(pen)
+            machine.lower(pen)
+            machine.lift(pen)
+
+        return self._occupy(dip)
+
+    def park(self, x: float, y: float) -> None:
+        [self._park] = self._reachable([(x, y)], "The resting spot")
+        if self._job:
+            self._job.set_park(self._park)
+
+    # Plotting
+
+    def plan(self, passes: list[dict]) -> dict:
+        """Work out a plot. The result is what `plot` will draw, exactly."""
+        if self._running:
+            raise Refused("The plotter is moving")
+        items = [
+            Pass(_pen(p["pen"]), str(p["color"]), str(p["name"]), [_points(s) for s in p["strokes"]])
+            for p in passes
+        ]
+        items = [p for p in items if any(p.strokes)]
+        if not items:
+            raise Refused("Nothing to plot")
+        machine = self._machine
+        start = machine.position if machine and machine.homed else self._park
+        try:
+            result = plan(items, start, self._park)
+        except OutOfReach as error:
+            raise Refused(str(error)) from error
+        number = next(self._ids)
+        self._plans = (number, result)
+        return {"id": number, **result.as_dict()}
+
+    def plot(self, number: int) -> Future:
+        if self._job and self._job.state in RESTING | {"plotting"}:
+            raise Refused("A plot is already running")
+        machine = self._homed_machine()
+        if not self._plans or self._plans[0] != number:
+            raise Refused("The drawing changed. Try again")
+        self._job = Job(machine, self._plans[1], self._park)
+        return self._work_on(self._job)
+
+    def dry_run(self, outlines: list) -> Future:
+        machine = self._homed_machine()
+        paths = [self._reachable(_points(o), "The outline") for o in outlines if o]
+        self._stop = stop = threading.Event()
+
+        def trace():
+            machine.clear_button()
+            dry_run(machine, paths, self._park, stop)
+
+        return self._occupy(trace)
+
+    def pause(self) -> None:
+        self._stop.set()
+        if self._job:
+            self._job.pause()
+
+    def resume(self) -> Future:
+        job, machine = self._job, self._homed_machine()
+        if not job or job.state not in RESTING:
+            raise Refused("There is no paused plot")
+        try:
+            job.resume(machine)
+        except NotHomed as error:
+            raise Refused(str(error)) from error
+        return self._work_on(job)
+
+    def abort(self) -> Future:
+        self._stop.set()
+        job = self._job
+        if job and job.state in RESTING | {"plotting"}:
+            resting = job.state in RESTING
+            job.abort()
+            if resting:
+                return self._work_on(job)
+        return self._work
+
+    def _work_on(self, job: Job) -> Future:
+        def work():
+            job.work()
+            if job.disconnected:
+                self._drop()
+
+        self._work = self._occupy(work, "plot")
+        return self._work
+
+    # Rules
+
+    def _occupy(self, action: Callable, kind: str = "other") -> Future:
+        self._running = kind
+
+        def run():
+            try:
+                return self._guard(action)
+            finally:
+                self._running = None
+
+        return self._thread.submit(run)
+
+    def _free_machine(self) -> Machine:
+        if self._running:
+            raise Refused("The plotter is moving")
+        if not self._machine:
+            raise Refused("The plotter is not connected")
+        return self._machine
+
+    def _homed_machine(self) -> Machine:
+        machine = self._free_machine()
+        if not machine.homed:
+            raise Refused("Set Home first")
+        return machine
+
+    @staticmethod
+    def _reachable(path: list[Point], name: str) -> list[Point]:
+        try:
+            return clamp_path(path, name)
+        except OutOfReach as error:
+            raise Refused(str(error)) from error
+
+
+def _number(value) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("not a number")
+    return number
+
+
+def _points(raw) -> list[Point]:
+    return [(_number(x), _number(y)) for x, y in raw]
+
+
+def _pen(raw: dict) -> Pen:
+    pen = Pen(_number(raw["tip"]), _number(raw["up"]), _number(raw["down"]))
+    if not 0 <= pen.down < pen.up <= LIFT_TRAVEL:
+        raise Refused("The pen must lift higher than it draws")
+    return pen

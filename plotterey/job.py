@@ -44,6 +44,7 @@ class Event:
     pts: list[Point]
     t0: float
     t1: float
+    length: float
 
 
 @dataclass
@@ -82,8 +83,8 @@ def plan(passes: list[Pass], start: Point, park: Point) -> Plan:
 
     def add(index: int, up: bool, pts: list[Point], extra: float) -> Event:
         nonlocal here, now
-        took = Trajectory(pts, *(TRAVEL if up else DRAW)).duration + extra
-        event = Event(index, up, pts, now, now + took)
+        line = Trajectory(pts, *(TRAVEL if up else DRAW))
+        event = Event(index, up, pts, now, now + line.duration + extra, line.length)
         result.events.append(event)
         here, now = pts[-1], event.t1
         return event
@@ -121,9 +122,11 @@ class Job:
         self._pass = 0
         self._stroke = 0
         self._rest: list[Point] | None = None  # what is left of an interrupted line
+        self._rest_length = 0.0
         self._current: Trajectory | None = None  # the line being drawn right now
         self._error: str | None = None
         self._lift_by_hand = False
+        self.disconnected = False  # whether the connection was lost while working
 
     # From any thread
 
@@ -147,7 +150,7 @@ class Job:
         if not (machine or self.machine).homed:
             raise NotHomed("Set Home first")
         self.machine = machine or self.machine
-        self._error, self._lift_by_hand = None, False
+        self._error, self._lift_by_hand, self.disconnected = None, False, False
         self._stop.clear()
         self.state = "plotting"
 
@@ -176,11 +179,10 @@ class Job:
         if current is not None:
             left = current.length - self.machine.travelled
         elif rest is not None:
-            left = Trajectory(rest, *DRAW).length
+            left = self._rest_length
         else:
             return event.t0
-        whole = Trajectory(event.pts, *DRAW).length
-        return event.t1 - (event.t1 - event.t0) * (left / whole if whole else 1)
+        return event.t1 - (event.t1 - event.t0) * (left / event.length if event.length else 1)
 
     # On the machine's thread
 
@@ -230,6 +232,7 @@ class Job:
         self._current = line
         reached = self.machine.run(line, self._stop)
         self.machine.check_power()  # only then is the line certainly on the paper
+        self._rest_length = line.length - reached
         self._rest = line.rest(reached) if reached < line.length else None
         self._current = None
         if self._rest is None:
@@ -241,10 +244,13 @@ class Job:
         if self._current is not None:
             power_cut = isinstance(problem, PowerLost)
             back = RESTART_EARLIER_AFTER_POWER_CUT if power_cut else RESTART_EARLIER
-            self._rest = self._current.rest(max(0.0, self.machine.travelled - back))
+            reached = max(0.0, self.machine.travelled - back)
+            self._rest_length = self._current.length - reached
+            self._rest = self._current.rest(reached)
             self._current = None
         self.machine.emergency_lift()
         self._error = str(problem)
+        self.disconnected = isinstance(problem, EbbLost)
         self._lift_by_hand = was_down and isinstance(problem, (EbbLost, PowerLost))
         self.state = "aborted" if self._aborting else "error"
 

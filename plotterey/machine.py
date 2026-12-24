@@ -103,6 +103,13 @@ class Machine:
     def pen_down(self) -> bool:
         return self._down
 
+    @property
+    def height(self) -> float | None:
+        return self._height
+
+    def close(self) -> None:
+        self._ebb.close()
+
     # Home
 
     def release(self) -> None:
