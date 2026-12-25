@@ -143,7 +143,9 @@ States: idle, preview, dry run, plotting, paused, swapping, error.
 - **Pause** slows to a stop, lifts, and remembers the exact point. The pen can then be dragged away.
   *Continue* returns lifted and carries on from that point. The board's physical button also pauses.
 - **Abort** slows to a stop, lifts, goes to the resting spot and ends the job.
-- **Pen swap** goes to the resting spot between passes and waits for *Continue*. Pens can be adjusted then.
+- **Pen swap** goes to the resting spot between passes and offers *Done* and *Next layer*. Pens can be adjusted then.
+- **Plotted marks**: each layer shows whether it is still to plot or already plotted; a click switches it. *All* means the
+  visible layers still to plot, or every visible layer once all are plotted. Changing the canvas clears the marks.
 - Layers with the same colour, tip and heights share one pass.
 - The job runs in the server. A closed or reloaded tab finds it again.
 - On any error the pen lifts first, then the message appears: `SP,3` on firmware 3.0.1 or newer (then `SC,5`
