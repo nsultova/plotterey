@@ -643,6 +643,15 @@ footer {
   margin-left: auto;
 }
 
+.fill.traced {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.fill.traced i {
+  flex-basis: 100%;
+}
+
 #wheel {
   display: grid;
   grid-template-columns: 166px 1fr;
@@ -717,6 +726,41 @@ footer {
   box-shadow: 0 8px 30px rgba(0, 0, 0, .2);
 }
 
+#menu {
+  position: fixed;
+  z-index: 6;
+  min-width: 168px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .16);
+}
+
+#menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--soft);
+  text-align: left;
+}
+
+#menu button:hover, #menu button:focus-visible, #menu [aria-checked=true] {
+  color: var(--ink);
+}
+
+#menu [aria-checked=true] span {
+  border-bottom: 1px solid var(--ink);
+}
+
+.lh .kept {
+  display: grid;
+  color: var(--soft);
+}
+
 #helpbutton {
   position: absolute;
   top: 14px;
@@ -744,6 +788,13 @@ footer {
 
 #help li {
   margin-bottom: 8px;
+}
+
+#help p .i {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
 }
 
 #help p {
@@ -916,14 +967,18 @@ dialog form {
   cursor: inherit;
 }
 
-#fr {
+#fr, #tr {
   color: var(--soft);
   padding: 2px 0;
   border-bottom: 1px solid transparent;
   justify-self: start;
 }
 
-#fr:hover, #fr[aria-pressed=true] {
+#tr {
+  float: right;
+}
+
+#fr:hover, #tr:hover, #fr[aria-pressed=true] {
   color: var(--ink);
 }
 

@@ -1,7 +1,7 @@
 // The work on the table: canvas, layers, their pens, and undo.
 
 import {
-  REACH, canvasSize, chooseTurn, clamp, footprint, radians, rotate, toWorld,
+  REACH, canvasSize, chooseTurn, clamp, footprint, pathText, radians, rotate, toWorld,
 } from './geometry.js';
 import { parseSvg } from './svg.js';
 
@@ -55,13 +55,16 @@ export const tableFootprint = (turn = state.turn) => footprint(size(), turn);
 export const layerById = id => state.layers.find(l => l.id == id);
 const ordered = () => [...state.layers.filter(l => !l.sign), ...state.layers.filter(l => l.sign)];
 export const visibleLayers = () => ordered().filter(l => !l.hide);
+/** What a layer is for: 'print', 'skip' (not printed) or 'background' (shown under the others, not printed). */
+export const useOf = layer => layer.use || 'print';
+export const printable = () => visibleLayers().filter(l => useOf(l) === 'print');
 export const selectedLayer = () => layerById(state.selected);
 
-/** What Preview and Plot use: the selected layer, or every visible one still to plot. */
+/** What Preview and Plot use: the selected layer, or every visible one still to plot. Only layers to print. */
 export function scope() {
   const layer = selectedLayer();
-  if (layer && !layer.hide) return [layer];
-  const visible = visibleLayers(), left = visible.filter(l => !l.plotted);
+  if (layer && !layer.hide && useOf(layer) === 'print') return [layer];
+  const visible = printable(), left = visible.filter(l => !l.plotted);
   return left.length ? left : visible; // all plotted: a new sheet starts from the beginning
 }
 
@@ -94,7 +97,7 @@ export function corners(layer) {
 }
 
 const inside = ([x, y], [w, h]) => x >= -0.5 && y >= -0.5 && x <= w + 0.5 && y <= h + 0.5;
-export const outOfReach = () => visibleLayers().filter(l => !corners(l).map(toMachine).every(p => inside(p, REACH)));
+export const outOfReach = () => printable().filter(l => !corners(l).map(toMachine).every(p => inside(p, REACH)));
 export const overTheEdge = layers => layers.find(l => corners(l).some(p => !inside(p, size())));
 
 // Lines
@@ -130,12 +133,13 @@ export function hatch(shapes, gap) {
   return out;
 }
 
-/** A layer's lines in its own mm, before scale: outlines, and fill if it is filled. */
+/** A layer's lines in its own mm, before scale: outlines, and fill if it is filled; or a traced picture's middle lines. */
 export function localStrokes(layer) {
   const g = layer.geo;
-  const key = layer.fill && g.shapes.length ? `f${layer.at.scale}|${layer.pen.tip}` : 'o';
+  const key = layer.middle ? 'm' : layer.fill && g.shapes.length ? `f${layer.at.scale}|${layer.pen.tip}` : 'o';
   if (layer.key !== key || !layer.lines) {
     layer.key = key;
+    if (layer.middle) return layer.lines = g.middle;
     layer.lines = [...g.lines];
     for (const shape of g.shapes) {
       if (shape.o || !layer.fill) for (const ring of shape.rings) if (shape.o) layer.lines.push([...ring, ring[0]]);
@@ -217,6 +221,49 @@ export function addSvg(text, name, signature = false) {
   return found.warn;
 }
 
+/** Add a traced picture: all of it fitted to the canvas, the drawing in its place. */
+export function addTrace(found, width, height, name) {
+  remember();
+  if (!isPainting() && width !== height && !state.layers.some(l => !l.sign)) {
+    // The first drawing on paper turns the paper its way.
+    const orientation = width > height ? 'l' : 'p';
+    if (state.orientation !== orientation) { state.orientation = orientation; newCanvas(); }
+  }
+  const [w, h] = size(), k = Math.min(w / width, h / height), all = found.rings.flat();
+  const low = [Infinity, Infinity], high = [-Infinity, -Infinity];
+  for (const p of all) for (const i of [0, 1]) { low[i] = Math.min(low[i], p[i]); high[i] = Math.max(high[i], p[i]); }
+  const c = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2];
+  const own = line => line.map(p => [0, 1].map(i => Math.round((p[i] - c[i]) * k * 1000) / 1000));
+  state.layers.push({
+    id: ++lastId,
+    name,
+    geo: {
+      color: found.color,
+      lines: [],
+      shapes: [{ rings: found.rings.map(own), nz: false, o: true }],
+      middle: found.middle.map(own),
+      w: Math.max((high[0] - low[0]) * k, 0.1),
+      h: Math.max((high[1] - low[1]) * k, 0.1),
+    },
+    at: { x: w / 2 + (c[0] - width / 2) * k, y: h / 2 + (c[1] - height / 2) * k, scale: 1, angle: 0 },
+    pen: penFor(found.color),
+    middle: found.thin,
+    fill: !found.thin,
+    hide: false,
+    plotted: false,
+    sign: false,
+  });
+  state.selected = lastId;
+}
+
+/** A layer as an SVG file: the canvas at its real size, with the lines as they are drawn. */
+export function svgFile(layer) {
+  const [w, h] = size(), { color, tip } = layer.pen;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">`
+    + `<path d="${strokes(layer).map(pathText).join('')}" fill="none" stroke="${color}" stroke-width="${tip}" `
+    + 'stroke-linecap="round" stroke-linejoin="round"/></svg>\n';
+}
+
 /** The signature sits at the bottom right, its size following the canvas. */
 export function placeSignature() {
   const layer = state.layers.find(l => l.sign);
@@ -278,7 +325,7 @@ export function saveable() {
   };
   const layers = state.layers.map(l => ({
     id: l.id, name: l.name, geo: l.sign ? null : l.geo, at: indexIn(places, l.at), pen: indexIn(pens, l.pen),
-    fill: l.fill, hide: l.hide, sign: l.sign, plotted: !!l.plotted,
+    fill: l.fill, middle: !!l.middle, hide: l.hide, sign: l.sign, plotted: !!l.plotted, use: useOf(l),
   }));
   const p = state.painting;
   return {
@@ -329,7 +376,7 @@ export function addSignature(text) {
   const selected = state.selected;
   addSvg(text, 'Signature', true);
   const layer = state.layers.find(l => l.sign);
-  if (saved && layer) Object.assign(layer, { at: saved.at, pen: saved.pen, fill: saved.fill, hide: saved.hide, plotted: saved.plotted });
+  if (saved && layer) Object.assign(layer, { at: saved.at, pen: saved.pen, fill: saved.fill, hide: saved.hide, plotted: saved.plotted, use: saved.use });
   state.selected = selected;
 }
 

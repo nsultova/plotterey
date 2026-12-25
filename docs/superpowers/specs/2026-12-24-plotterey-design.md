@@ -161,6 +161,11 @@ States: idle, preview, dry run, plotting, paused, swapping, error.
 - Photos: name with unit, otherwise the crop dialog. The frame always keeps the real proportions.
 - Work is saved automatically to `~/.local/share/plotterey/` and restored on reload, with undo.
 
+**What a layer is for** (asked for by the owner, 2026-12-25). A right click on a layer, in the list or on the table,
+offers Print, Don't print and Background. Only Print is ever previewed, timed or plotted, also when another layer is
+selected. The other two are drawn faintly; a background lies under all layers and lets clicks through. Their icon takes
+the place of the plotted mark, and a click on it goes back to Print. The painting's photo is always a background.
+
 ## Signature
 
 `personal/signature/signature.svg` is loaded by a small generic loader. If the folder is missing, the

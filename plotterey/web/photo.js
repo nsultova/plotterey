@@ -24,7 +24,7 @@ const differs = (ratio, w, h) => Math.abs(Math.log(ratio / (w / h))) > 0.02;
 
 // The dialog's state. crop is [left, top, right, bottom] as shares of the photo; corners are shares too.
 const D = {};
-let hooks = { changed() {}, failed() {}, chooseFile() {} };
+let hooks = { changed() {}, trace() {}, failed() {}, chooseFile() {} };
 
 /** Add a photo file: straight in if its name gives a size that matches it, otherwise the dialog. */
 export async function addPhoto(file) {
@@ -78,7 +78,7 @@ function openDialog(values) {
   $('#dw').value = D.w ? shortNumber(D.w / 10) : '';
   $('#dh').value = D.h ? shortNumber(D.h / 10) : '';
   $('#dt').textContent = D.name || 'Canvas size';
-  $('#ph').hidden = $('#fr').hidden = !D.image;
+  $('#ph').hidden = $('#fr').hidden = $('#tr').hidden = !D.image;
   $('#cp').hidden = !!D.image;
   if (D.image) {
     const scale = Math.min(420 / D.image.naturalWidth, Math.min(380, innerHeight - 150) / D.image.naturalHeight);
@@ -292,6 +292,9 @@ export function initPhoto(on) {
       D.free = !D.free;
       if (D.free) D.corners = square(D.crop); else fit();
       render();
+    } else if (button.id === 'tr') {
+      $('#dlg').close();
+      hooks.trace(D.image, D.name);
     } else if (button.id === 'cp') {
       $('#dlg').close();
       hooks.chooseFile();

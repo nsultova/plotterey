@@ -2,7 +2,7 @@
 
 import { escapeHtml } from './geometry.js';
 import {
-  isPainting, layerById, outOfReach, overTheEdge, scope, size, state, visibleLayers,
+  isPainting, layerById, outOfReach, overTheEdge, printable, scope, selectedLayer, size, state, useOf,
 } from './layers.js';
 import { server } from './link.js';
 import { shortNumber } from './photo.js';
@@ -15,14 +15,29 @@ const icon = (d, extra = '') => `<svg class="i" viewBox="0 0 20 20" ${extra}><pa
 export const CHEVRONS = { '0,-1': 'M5 12l5-5 5 5', '0,1': 'M5 8l5 5 5-5', '-1,0': 'M12 5l-5 5 5 5', '1,0': 'M8 5l5 5-5 5' };
 export { icon };
 const eye = hidden => `<svg class="i" viewBox="0 0 20 20"><path d="M2.5 10S5.500 5 10 5s7.500 5 7.500 5-3 5-7.500 5-7.500-5-7.500-5z"/>${hidden ? '<path d="M4 16L16 4"/>' : '<circle cx="10" cy="10" r="2"/>'}</svg>`;
-/** An empty circle is still to plot, a check is on the paper, a dot is being drawn. */
+/** A pen is still to plot, a check is on the paper, a dot is being drawn. */
 function mark(layer) {
   const job = activeJob(), drawing = job?.state === 'plotting' && state.run?.groups?.[job.pass]?.includes(layer.id);
-  const inner = drawing ? '<circle cx="10" cy="10" r="2.5" fill="currentColor"/>' : layer.plotted ? '<path d="M6.800 10.200l2.300 2.300 4.200-4.700"/>' : '';
+  if (!drawing && !layer.plotted) return USES.print[1];
+  const inner = drawing ? '<circle cx="10" cy="10" r="2.5" fill="currentColor"/>' : '<path d="M6.800 10.200l2.300 2.300 4.200-4.700"/>';
   return `<svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/>${inner}</svg>`;
 }
 const COPY = icon('M7 7h9v9H7zM4 13V4h9');
+const SAVE = icon('M10 3v9M6.500 8.500L10 12l3.500-3.500M4 16h12');
 const BIN = icon('M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10');
+const PEN = 'M12.500 4l3.500 3.500L8 15.500l-4.500 1 1-4.500z';
+export const USES = {
+  print: ['Print', icon(PEN)],
+  skip: ['Don’t print', icon(PEN + 'M3.500 3.500l13 13')],
+  background: ['Background', icon('M3 4.500h14v11H3zM3 13l4-4 3.500 3.500 2-2L17 14.500M12.500 7.500v.1')],
+};
+/** Plotted or not; or, for a layer that is not printed, why. That one is clicked to print it again. */
+function stateButton(layer, name) {
+  const use = useOf(layer);
+  return use === 'print'
+    ? `<button class="ib mark" data-mark="${layer.id}" aria-pressed="${!!layer.plotted}" aria-label="${name} is plotted">${mark(layer)}</button>`
+    : `<button class="ib mark" data-use="print" data-for="${layer.id}" aria-pressed="true" aria-label="${name}: ${USES[use][0]}">${USES[use][1]}</button>`;
+}
 const PLAY = '<path d="M6.500 4l9 6-9 6z" fill="currentColor"/>';
 const HOLD = '<path d="M7 4.500v11M13 4.500v11"/>';
 export const HOME_HINT = 'Slide the arm to the back-left corner, then click Home';
@@ -63,19 +78,20 @@ export function status() {
 
 function row(layer) {
   const chosen = state.selected == layer.id, width = layer.geo.w * layer.at.scale, name = escapeHtml(layer.name);
-  const header = `<div class="lh"><button class="sw" data-pick="${layer.id}" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button><button class="ib mark" data-mark="${layer.id}" aria-pressed="${!!layer.plotted}" aria-label="${name} is plotted">${mark(layer)}</button><button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
+  const header = `<div class="lh" data-layer="${layer.id}"><button class="sw" data-pick="${layer.id}" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button>${stateButton(layer, name)}<button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
   if (!chosen) return `<div class="layer ${layer.hide ? 'off' : ''}">${header}</div>`;
+  const traced = layer.geo.middle;
   const fill = layer.geo.shapes.length
-    ? `<button data-fill="" aria-pressed="${!layer.fill}">Hollow</button><button data-fill="1" aria-pressed="${layer.fill}">Filled</button>` : '';
+    ? `${traced ? `<button data-fill="line" aria-pressed="${!!layer.middle}">Line</button>` : ''}<button data-fill="" aria-pressed="${!layer.middle && !layer.fill}">Hollow</button><button data-fill="1" aria-pressed="${!layer.middle && layer.fill}">Filled</button>` : '';
   const remove = layer.sign ? '' : `<button class="ib" data-del aria-label="Delete layer" style="margin-left:0">${BIN}</button>`;
   return `<div class="layer ${layer.hide ? 'off' : ''}">${header}<div class="ctl">`
     + `<label title="Width">${icon('M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3')}<input type="range" data-w min="5" max="${Math.ceil(Math.max(size()[0], width))}" value="${width}" aria-label="Width"><input class="num" type="number" data-w min="1" step="1" value="${Math.round(width)}" aria-label="Width in mm">mm</label>`
     + `<label title="Tilt">${icon('M3 16h14M3 16L14 5M11 16a8 8 0 0 0-2.300-5.700')}<input type="range" data-r min="-180" max="180" value="${layer.at.angle}" aria-label="Tilt"><input class="num" type="number" data-r value="${Math.round(layer.at.angle)}" aria-label="Tilt in degrees">°</label>`
-    + `<div class="fill">${fill}<button class="ib" data-copy aria-label="Copy layer" style="margin-left:auto">${COPY}</button>${remove}</div></div></div>`;
+    + `<div class="fill${traced ? ' traced' : ''}">${fill}${traced ? `<i></i><button class="ib" data-save aria-label="Save as SVG" style="margin-left:auto">${SAVE}</button>` : ''}<button class="ib" data-copy aria-label="Copy layer" style="margin-left:${traced ? 0 : 'auto'}">${COPY}</button>${remove}</div></div></div>`;
 }
 
 function photoRow(p) {
-  return `<div class="layer ${p.hide ? 'off' : ''}"><div class="lh" style="grid-template-columns:20px 1fr 30px 36px"><span class="sw" style="background:url(${escapeHtml(p.url)}) center/cover"></span><button class="name" id="photo" title="Adjust size and corners">${escapeHtml(p.name)}</button><button class="ib" id="phdel" style="width:30px" aria-label="Remove photo">${BIN}</button><button class="ib" id="pheye" aria-label="${p.hide ? 'Show' : 'Hide'} photo">${eye(p.hide)}</button></div></div>`;
+  return `<div class="layer ${p.hide ? 'off' : ''}"><div class="lh" data-photo style="grid-template-columns:20px 1fr 18px 30px 36px;column-gap:8px"><span class="sw" style="background:url(${escapeHtml(p.url)}) center/cover"></span><button class="name" id="photo" title="Adjust size and corners">${escapeHtml(p.name)}</button><span class="kept" role="img" aria-label="Background">${USES.background[1]}</span><button class="ib" id="phdel" style="width:30px" aria-label="Remove photo">${BIN}</button><button class="ib" id="pheye" aria-label="${p.hide ? 'Show' : 'Hide'} photo">${eye(p.hide)}</button></div></div>`;
 }
 
 export function panel() {
@@ -96,6 +112,21 @@ export function panel() {
 }
 
 // The bar
+
+/** What can be done with a layer, or with the painting's photo when there is no layer. */
+export function openMenu(layer, x, y) {
+  const item = (data, [text, sign], on) => `<button type="button" role="menuitem${on == null ? '' : 'radio'}" ${on == null ? '' : `aria-checked="${on}"`} ${data}>${sign}<span>${text}</span></button>`;
+  const uses = layer?.sign ? ['print', 'skip'] : ['print', 'skip', 'background'];
+  const menu = $('#menu');
+  menu.innerHTML = layer
+    ? uses.map(use => item(`data-use="${use}" data-for="${layer.id}"`, USES[use], useOf(layer) === use)).join('')
+    : item('data-keep', USES.background, true) + item('data-convert', ['Convert to SVG', icon(PEN)]);
+  menu.hidden = false;
+  menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 8) + 'px';
+  menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + 'px';
+  (menu.querySelector('[aria-checked=true]') || menu.firstChild).focus({ focusVisible: false });
+}
+export const closeMenu = () => { $('#menu').hidden = true; };
 
 /** The job the server is working on, if any. */
 export function activeJob() {
@@ -162,9 +193,9 @@ export function bar() {
   } else {
     set('Preview', 'Plot', count > 0, ready && !reason, 'preview', 'plot');
     go.title = reason;
-    const out = overTheEdge(chosen), layers = visibleLayers();
+    const out = overTheEdge(chosen), layers = printable();
     const tabs = layers.length > 1
-      ? `<div class="scope">${chosen.length === 1 && state.selected
+      ? `<div class="scope">${chosen.length === 1 && chosen[0] === selectedLayer()
         ? `<button data-sc="1" aria-pressed="true">${escapeHtml(chosen[0].name)}</button><button data-sc="" aria-pressed="false">All</button>`
         : '<button data-sc="" aria-pressed="true">All</button>'}</div>` : '';
     if (!count) say(needsHome() ? HOME_HINT : '');

@@ -750,8 +750,137 @@ async def realign(site, page, folder):
     print(f"     realigned: {len(after)} points within {worst:.4f} mm of the screen")
 
 
+async def traced(site, page, folder):
+    """A PNG becomes a layer: line, hollow or filled, kept after a reload, and saved as an SVG that lands in the same place."""
+    drawing = folder / "Ring.png"
+    drawing.write_bytes(ring_png(300, 400))
+    await page.files([drawing])
+    await page.wait("document.querySelector('#dlg').open", what="the photo window as before")
+    for theme in ("light", "dark"):
+        await page.js(f"document.documentElement.dataset.theme = '{theme}'")
+        await page.screenshot(SHOTS / f"plotterey-{theme}-convert.png")
+    await page.click("#tr")
+    await page.wait("document.querySelectorAll('#layers .layer').length === 1", what="the traced layer")
+    assert not await page.js("document.querySelector('#dlg').open")
+    assert await page.js("!document.querySelector('#gC image')"), "the drawing became a painting"
+    assert await page.js("document.querySelector('#dim').innerText") == "21 × 29.7 cm"
+    pressed = "document.querySelector('.fill [aria-pressed=true]').innerText"
+    lines = "document.querySelector('#cache path').getAttribute('d')"
+    assert await page.js(pressed) == "Line"
+    middle = await page.js(lines)
+    assert middle.count("M") == 1, middle[:200]
+    await page.screenshot(SHOTS / "plotterey-dark-traced.png")
+    assert not await page.overflow(), f"traced: {await page.overflow()}"
+    outside = await page.js("[...document.querySelectorAll('.fill button')].filter(b => { const r = b.getBoundingClientRect(); return r.width < 10 || r.right > document.querySelector('.ctl').getBoundingClientRect().right + 1 }).length")
+    assert outside == 0, "buttons of the traced layer are cut off"
+    await page.click("[data-fill='']")
+    assert await page.js(pressed) == "Hollow"
+    assert (await page.js(lines)).count("M") == 2
+    await page.click("[data-fill='1']")
+    assert await page.js(pressed) == "Filled"
+    assert (await page.js(lines)).count("M") > 10
+    await page.click("[data-fill=line]")
+    assert await page.js(lines) == middle
+    await asyncio.sleep(0.8)
+    await page.reload()
+    await page.wait("document.querySelectorAll('#layers .layer').length === 1", what="the traced layer back")
+    assert await page.js(pressed) == "Line" and await page.js(lines) == middle
+    await page.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(folder)})
+    await page.click("[data-save]")
+    saved_file = folder / "Ring.svg"
+    for _ in range(100):
+        if saved_file.exists():
+            break
+        await asyncio.sleep(0.05)
+    box = "(() => { const b = document.querySelector('#gA [data-l]:last-child, #gA').getBoundingClientRect(); return [b.x, b.y, b.width, b.height] })()"
+    before = await page.js(box)
+    await page.click("[data-del]")
+    await page.wait("document.querySelectorAll('#layers .layer').length === 0")
+    await page.files([saved_file])
+    await page.wait("document.querySelectorAll('#layers .layer').length === 1", what="the saved SVG")
+    assert not await page.js("!!document.querySelector('[data-save], [data-fill=line]')"), "an ordinary layer changed"
+    await page.wait("!!document.querySelector('#gA').innerHTML")
+    after = await page.js(box)
+    # The traced frame goes round the line's outside, the saved one along its middle: same centre, one line narrower.
+    for k in (0, 1):
+        assert abs(before[k] + before[k + 2] / 2 - after[k] - after[k + 2] / 2) < 0.3, f"the saved SVG lies elsewhere: {before} {after}"
+        assert 0 < before[k + 2] - after[k + 2] < 4, f"the saved SVG has another size: {before} {after}"
+    blank = folder / "Blank.png"
+    blank.write_bytes(ring_png(60, 60, radius=0))
+    await page.files([blank])
+    await page.wait("document.querySelector('#dlg').open")
+    await page.click("#tr")
+    await page.wait("document.querySelector('#toast').innerText.includes('No drawing found')")
+    assert await page.js("document.querySelectorAll('#layers .layer').length") == 1
+
+
+async def uses(site, page, folder):
+    """Right click: print, don't print, background. The photo is a background and can be converted from there."""
+    await page.files([SAMPLES / "two-pens.svg"])
+    await page.wait("document.querySelectorAll('#layers .layer').length === 2")
+    menu = lambda selector: page.js(f"""(() => {{ const e = document.querySelector({json.dumps(selector)}), r = e.getBoundingClientRect();
+        e.dispatchEvent(new MouseEvent('contextmenu', {{bubbles: true, cancelable: true, clientX: r.x + 5, clientY: r.y + 5}})) }})()""")
+    await set_home(page)
+    await page.click(".scope [data-sc='']")
+    await page.wait("document.querySelector('#est')?.innerText.startsWith('2 pens')", what="two pens")
+    await menu("#layers .name")
+    assert await page.js("[...document.querySelectorAll('#menu button')].map(b => b.innerText.trim()).join()") == "Print,Don’t print,Background"
+    assert await page.js("document.querySelector('#menu [aria-checked=true]').innerText.trim()") == "Print"
+    await page.screenshot(SHOTS / "plotterey-light-menu.png")
+    await page.click("#menu [data-use=skip]")
+    assert await page.js("document.querySelector('#menu').hidden")
+    await page.wait("document.querySelector('#est')?.innerText.startsWith('1 pen ')", what="one pen left")
+    # Escape and a click elsewhere close it without a change.
+    await menu("#gA [data-l]")
+    await page.escape()
+    assert await page.js("document.querySelector('#menu').hidden")
+    # The real right button: the menu opens, and the layer does not stick to the mouse.
+    x, y = await page.js("(() => { const r = document.querySelector('#gA [data-l]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()")
+    place = await page.js("document.querySelector('#gA').innerHTML")
+    for kind, px, held in (("mousePressed", x, 2), ("mouseReleased", x, 0), ("mouseMoved", x + 40, 0)):
+        await page.send("Input.dispatchMouseEvent", {"type": kind, "x": px, "y": y, "button": "right" if held or kind != "mouseMoved" else "none", "buttons": held, "clickCount": 1})
+    await asyncio.sleep(0.2)
+    assert not await page.js("document.querySelector('#menu').hidden"), "the right button opened no menu"
+    assert await page.js("document.querySelector('#gA').innerHTML") == place, "the right button moved a layer"
+    await page.escape()
+    # A background; then nothing is left to plot.
+    await menu("#layers .layer:last-child .name")
+    await page.click("#menu [data-use=background]")
+    await page.wait("document.querySelector('#go').disabled && document.querySelector('#alt').disabled", what="nothing to plot")
+    await asyncio.sleep(0.8)
+    await page.reload()
+    await page.wait("document.querySelectorAll('#layers .layer [data-use=print]').length === 2", what="both states back")
+    assert await page.js("document.querySelector('#gA [data-l]').getAttribute('pointer-events')") == "none", "the background is not lowest"
+    await page.click("#layers [data-use=print]")
+    await page.wait("!document.querySelector('#alt').disabled", what="printing again")
+    # The photo.
+    photo = folder / "Ring 30x40cm.png"
+    photo.write_bytes(ring_png(300, 400))
+    await page.files([photo])
+    await page.wait("!!document.querySelector('[data-photo] .kept')", what="the photo marked as background")
+    await menu("[data-photo] #photo")
+    for theme in ("light", "dark"):
+        await page.js(f"document.documentElement.dataset.theme = '{theme}'")
+        await page.screenshot(SHOTS / f"plotterey-{theme}-background.png")
+    assert not await page.overflow(), f"background: {await page.overflow()}"
+    await page.click("#menu [data-convert]")
+    await page.wait("document.querySelectorAll('#layers [data-layer]').length === 3", what="the converted photo")
+    assert await page.js("!!document.querySelector('#gC image')"), "the photo went away"
+
+
+def ring_png(width: int, height: int, radius: float = 80) -> bytes:
+    """A thin black ring on white, a little above the middle."""
+    dark = lambda x, y: radius and abs(math.hypot(x - width / 2, y - height * 0.4) - radius) < 1.3
+    rows = b"".join(b"\0" + b"".join(b"\0\0\0" if dark(x, y) else b"\xff" * 3 for x in range(width)) for y in range(height))
+    return packed_png(width, height, rows)
+
+
 def png(width: int, height: int) -> bytes:
     rows = b"".join(b"\0" + bytes([180, 150 + (y % 60), 120]) * width for y in range(height))
+    return packed_png(width, height, rows)
+
+
+def packed_png(width: int, height: int, rows: bytes) -> bytes:
     chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
@@ -768,6 +897,8 @@ async def main() -> int:
         part("saved", False, saved),
         part("unplugged", False, unplugged),
         part("realign", False, realign),
+        part("traced", False, traced),
+        part("uses", False, uses),
         return_exceptions=True,
     )
     failed = [r for r in results if isinstance(r, BaseException)]

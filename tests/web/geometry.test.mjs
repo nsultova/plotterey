@@ -6,7 +6,7 @@ import {
   alignmentEdge, canvasSize, chooseTurn, footprint, fromWorld, toWorld, cornerToWorld, REACH, rotate, tiltBetween,
 } from '../../plotterey/web/geometry.js';
 import { sizeInName } from '../../plotterey/web/photo.js';
-import { groupPasses } from '../../plotterey/web/layers.js';
+import { groupPasses, outOfReach, restore, saveable, scope, state } from '../../plotterey/web/layers.js';
 import { eventIndexAt, positionAt } from '../../plotterey/web/scene.js';
 
 const TURNS = [0, 90, 180, 270];
@@ -117,4 +117,25 @@ test('a wide painting is aligned along an edge within reach, and the tilt follow
   }
   assert.equal(alignmentEdge([0, 0], 297), 297);
   assert.equal(alignmentEdge([10, 0], 600), 400);
+});
+
+test('only layers to print are ever plotted, also when another one is selected', () => {
+  const pen = { color: '#000000', tip: 0.3, up: 10, down: 5 };
+  const layer = (id, more = {}) => ({ id, geo: { w: 10, h: 10, lines: [], shapes: [] }, at: { x: 50, y: 50, scale: 1, angle: 0 }, pen, ...more });
+  const far = { x: 5000, y: 0, scale: 1, angle: 0 };
+  state.layers = [layer(1), layer(2, { use: 'skip', at: far }), layer(3, { use: 'background', at: far }), layer(4, { use: 'print' })];
+  const ids = () => scope().map(l => l.id);
+  assert.deepEqual(ids(), [1, 4]);
+  for (const id of [2, 3]) { state.selected = id; assert.deepEqual(ids(), [1, 4]); }
+  state.selected = 4;
+  assert.deepEqual(ids(), [4]);
+  assert.deepEqual(outOfReach(), []);
+  state.selected = null;
+  for (const id of [0, 3]) state.layers[id].plotted = true; // all plotted: from the beginning, still without the others
+  assert.deepEqual(ids(), [1, 4]);
+  restore(JSON.parse(JSON.stringify(saveable())));
+  assert.deepEqual(ids(), [1, 4]);
+  state.layers = state.layers.filter(l => l.use !== 'print');
+  assert.deepEqual(ids(), []);
+  state.layers = [];
 });

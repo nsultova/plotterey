@@ -8,17 +8,18 @@ import {
   MAX_TILT, alignmentEdge, clamp, cornerToWorld, distance, intoReach, rotate, tiltBetween,
 } from './geometry.js';
 import {
-  addSignature, addSvg, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
+  addSignature, addSvg, addTrace, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
   isPainting, layerById, markPlotted, newCanvas, newPen, placement, remember, restore, saveable, scope, selectedLayer, state,
-  strokes, tableFootprint, toMachine, undo,
+  strokes, svgFile, tableFootprint, toMachine, undo,
 } from './layers.js';
 import {
   Conflict, connect, loadProject, loadSignature, requestJobPlan, requestPlan, saveProject, send, server,
 } from './link.js';
 import {
-  CHEVRONS, activeJob, bar, cannotMove, hideToast, icon, minutes, panel, status, time, toast,
+  CHEVRONS, activeJob, bar, cannotMove, closeMenu, hideToast, icon, minutes, openMenu, panel, status, time, toast,
 } from './panel.js';
 import { closePen, heightUnderWay, initPens, onServerState, openPen, setHeight, toggleSetup } from './pens.js';
+import { trace } from './trace.js';
 import { addPhoto, initPhoto, openPaintingDialog } from './photo.js';
 import {
   canGrab, forgetCachePath, headPosition, positionAt, preparePlan, scene,
@@ -547,6 +548,42 @@ async function take(files) {
   }
 }
 
+/** Make a layer of a picture's lines. */
+async function traceImage(image, name) {
+  await new Promise(done => setTimeout(done, 50)); // lets the window close first
+  const canvas = document.createElement('canvas'), width = canvas.width = image.naturalWidth, height = canvas.height = image.naturalHeight;
+  try {
+    const pen = canvas.getContext('2d', { willReadFrequently: true });
+    pen.drawImage(image, 0, 0);
+    const found = trace(pen.getImageData(0, 0, width, height));
+    if (!found) return toast('No drawing found in this picture');
+    addTrace(found, width, height, name);
+    changed();
+  } catch (error) {
+    toast(error.message === 'detailed' ? 'Too detailed to convert. Use a drawing, not a photo' : 'This picture can’t be converted');
+  }
+}
+
+/** Lines from the painting's photo, as it lies on the canvas. The photo stays as the background. */
+async function convertPhoto() {
+  const { url, name } = state.painting, image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    return toast('This picture can’t be converted');
+  }
+  await traceImage(image, name);
+}
+
+function download(layer) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([svgFile(layer)], { type: 'image/svg+xml' }));
+  link.download = `${layer.name}.svg`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 // The two buttons at the bottom
 
 function act(action) {
@@ -582,6 +619,9 @@ function onClick(event) {
   const button = target.closest('button');
   if (!button || button.closest('#dlg') || button.closest('#wheel')) return;
   const data = button.dataset;
+  closeMenu();
+  if ('keep' in data) return;
+  if ('convert' in data) return convertPhoto();
   if (button.closest('footer') && (button.id === 'go' || button.id === 'alt')) return act(data.act);
   if (data.pick) return openPen(button);
   if ('sc' in data) {
@@ -648,6 +688,9 @@ function onClick(event) {
       } else if (data.hide) {
         const layer = layerById(data.hide);
         layer.hide = !layer.hide;
+      } else if (data.use) {
+        remember();
+        layerById(data.for).use = data.use;
       } else if (data.mark) {
         const layer = layerById(data.mark);
         layer.plotted = !layer.plotted;
@@ -655,7 +698,11 @@ function onClick(event) {
         state.selected = state.selected == data.sel ? null : +data.sel;
       } else if ('fill' in data) {
         remember();
-        selectedLayer().fill = !!data.fill;
+        const layer = selectedLayer();
+        layer.middle = data.fill === 'line';
+        if (!layer.middle) layer.fill = !!data.fill;
+      } else if ('save' in data) {
+        return download(selectedLayer());
       } else if ('copy' in data) {
         copyLayer(selectedLayer());
       } else if ('del' in data) {
@@ -692,7 +739,25 @@ function onInput(event) {
   scheduleSave();
 }
 
+/** Right click on a layer's row or on the table: what it is for. */
+function onMenu(event) {
+  if (state.run || state.step) return;
+  const row = event.target.closest('[data-layer]'), drawn = event.target.closest('[data-l]');
+  const layer = layerById(row?.dataset.layer ?? drawn?.dataset.l);
+  if (!layer && !event.target.closest('[data-photo], #gC image')) return;
+  event.preventDefault();
+  const box = event.target.getBoundingClientRect(), keyboard = !event.clientX && !event.clientY;
+  openMenu(layer, keyboard ? box.x : event.clientX, keyboard ? box.bottom : event.clientY);
+}
+
 function onKey(event) {
+  if (!$('#menu').hidden) {
+    const items = [...$('#menu').children], at = items.indexOf(document.activeElement);
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) { event.preventDefault(); items[(at + step + items.length) % items.length].focus(); }
+    if (event.key === 'Escape' || event.key === 'Tab') closeMenu();
+    return;
+  }
   if (event.key === 'Escape') {
     closePen();
     if (state.offer) { state.offer = false; bar(); }
@@ -767,6 +832,7 @@ function dragPen(event) {
 function initTable() {
   const table = $('#scene');
   table.addEventListener('pointerdown', event => {
+    if (event.button) return; // the right button opens the menu
     const g = event.target.closest('[data-l]');
     if (event.target.closest('#head') && canGrab()) {
       const p = pointIn(event), head = headPosition();
@@ -818,7 +884,9 @@ function init() {
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('keydown', onKey);
+  document.addEventListener('contextmenu', onMenu);
   document.addEventListener('pointerdown', event => {
+    if (!event.target.closest('#menu')) closeMenu();
     if (event.target.matches?.('.ctl input')) remember();
     if (!event.target.closest('#wheel,#setup,#setupbutton,[data-pick]')) closePen();
   });
@@ -837,7 +905,7 @@ function init() {
   addEventListener('resize', scene);
   initTable();
   initPens({ changed: scheduleSave, kept: scheduleSave });
-  initPhoto({ changed, failed: text => { state.photoProblem = text; status(); }, chooseFile: () => $('#file').click() });
+  initPhoto({ changed, trace: traceImage, failed: text => { state.photoProblem = text; status(); }, chooseFile: () => $('#file').click() });
 }
 
 async function start() {

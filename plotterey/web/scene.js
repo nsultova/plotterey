@@ -4,7 +4,7 @@ import {
   REACH, canvasTransform, clamp, cornerToWorld, distance, escapeHtml, fromWorld, machineToCanvasTransform, pathText, toWorld,
 } from './geometry.js';
 import {
-  isPainting, localStrokes, outOfReach, placement, size, state, tableFootprint, visibleLayers,
+  isPainting, localStrokes, outOfReach, placement, size, state, tableFootprint, useOf, visibleLayers,
 } from './layers.js';
 import { server } from './link.js';
 import { machineDrawing } from './machine-view.js';
@@ -150,13 +150,15 @@ export function scene() {
   $('#gA').setAttribute('transform', view);
   $('#gA').setAttribute('opacity', state.step ? 0.35 : 1);
   $('#gI').setAttribute('transform', state.showPlotter ? '' : machineToCanvasTransform(place));
-  const layers = visibleLayers().map(l => {
+  const under = l => useOf(l) === 'background';
+  const shown = visibleLayers();
+  const layers = [...shown.filter(under), ...shown.filter(l => !under(l))].map(l => {
     cachePath(l);
     const { x, y, scale, angle } = l.at, a = l.geo.w * scale, b = l.geo.h * scale, pad = 2.5 * U;
     const chosen = state.selected == l.id && !busy, wrong = unreachable.has(l) && state.showPlotter;
     const handles = chosen ? [[-1, -1, 'nwse'], [1, -1, 'nesw'], [1, 1, 'nwse'], [-1, 1, 'nesw']].map(([i, j, cursor]) =>
       `<circle data-h cx="${i * (a / 2 + pad)}" cy="${j * (b / 2 + pad)}" r="${4 * U}" fill="var(--panel)" stroke="var(--accent)" stroke-width="${1.3 * U}" style="cursor:${cursor}-resize"/>`).join('') : '';
-    return `<g data-l="${l.id}" transform="translate(${x},${y}) rotate(${angle})" style="cursor:${busy ? 'default' : 'grab'}"><rect x="${-a / 2 - pad}" y="${-b / 2 - pad}" width="${a + 2 * pad}" height="${b + 2 * pad}" fill="transparent" stroke="${wrong ? 'var(--bad)' : 'var(--accent)'}" stroke-width="${U}" stroke-opacity="${chosen || wrong ? 0.75 : 0}"/><use href="#G${l.id}" transform="scale(${scale})" fill="none" stroke="${l.pen.color}" stroke-width="${Math.max(l.pen.tip, 0.9 * U) / scale}" stroke-linejoin="round" stroke-linecap="round" opacity="${run?.plan ? 0.13 : 1}"/>${handles}</g>`;
+    return `<g data-l="${l.id}" transform="translate(${x},${y}) rotate(${angle})" style="cursor:${busy ? 'default' : 'grab'}" ${under(l) && !chosen ? 'pointer-events="none"' : ''}><rect x="${-a / 2 - pad}" y="${-b / 2 - pad}" width="${a + 2 * pad}" height="${b + 2 * pad}" fill="transparent" stroke="${wrong ? 'var(--bad)' : 'var(--accent)'}" stroke-width="${U}" stroke-opacity="${chosen || wrong ? 0.75 : 0}"/><use href="#G${l.id}" transform="scale(${scale})" fill="none" stroke="${l.pen.color}" stroke-width="${Math.max(l.pen.tip, 0.9 * U) / scale}" stroke-linejoin="round" stroke-linecap="round" opacity="${run?.plan ? 0.13 : useOf(l) === 'print' ? 1 : 0.35}"/>${handles}</g>`;
   }).join('');
   const empty = !busy && !state.layers.some(l => !l.sign) && !(painting && painting.url);
   const hint = empty

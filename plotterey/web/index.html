@@ -27,6 +27,7 @@
  <div class="step"><button type="button" class="ib" data-step="-5" aria-label="5 % lower"><svg class="i" viewBox="0 0 20 20"><path d="M10 4v12M5 11l5 5 5-5"/></svg></button><input type="range" id="height" min="0" max="100" aria-label="Height"><button type="button" class="ib" data-step="5" aria-label="5 % higher"><svg class="i" viewBox="0 0 20 20"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button><output id="percent"></output></div>
  <button type="button" id="free">Free the arm</button>
 </div>
+<div id="menu" role="menu" hidden></div>
 <div id="help" popover aria-label="Help">
  <ol>
   <li>Slide the arm to the back-left corner, then click <b>Home</b>.</li>
@@ -34,7 +35,7 @@
   <li>Set how high the pen is <b>Up</b> and <b>Down</b> with the pen icon.</li>
   <li>Drop in an SVG, then <b>Preview</b> and <b>Plot</b>.</li>
  </ol>
- <p>Click a layer to plot only that one. ○ is still to plot, ✓ is plotted.</p>
+ <p>Click a layer to plot only that one. <svg class="i" viewBox="0 0 20 20" role="img" aria-label="A pen"><path d="M12.500 4l3.500 3.500L8 15.500l-4.500 1 1-4.500z"/></svg> is still to plot, ✓ is plotted.</p>
  <p>In trouble? <b>Pause</b>, or press the button on the plotter.</p>
 </div>
 <main><svg id="scene" role="img" aria-label="The table seen from above"><defs><linearGradient id="x"/></defs><g id="gC"></g><g id="gR"></g><g id="gA"></g><g id="gI" fill="none" stroke-linejoin="round" stroke-linecap="round"></g><g id="gT"></g></svg>
@@ -47,7 +48,7 @@
  <button type="button" id="cp">Choose a photo</button>
  <div class="tabs" id="chips"><button type="button" data-z="210,297">A4</button><button type="button" data-z="297,420">A3</button><button type="button" data-z="">Custom</button></div>
  <div class="wh"><input type="number" id="dw" min="1" max="500" step="0.1" aria-label="Width in cm"><span>×</span><input type="number" id="dh" min="1" max="500" step="0.1" aria-label="Height in cm"><span>cm</span><button type="button" class="ib" id="swap" aria-label="Swap width and height"><svg class="i" viewBox="0 0 20 20"><path d="M4 7h11M12 4l3 3-3 3M16 13H5M8 10l-3 3 3 3"/></svg></button></div>
- <button type="button" id="fr" title="For photos taken at an angle">Photo at an angle</button><p id="dn"></p><div class="act"><button type="button" id="dx">Cancel</button><button class="ok" type="button" id="dok">Use</button></div></div></form></dialog>
+ <button type="button" id="fr" title="For photos taken at an angle">Photo at an angle</button><button type="button" id="tr">Convert to SVG</button><p id="dn"></p><div class="act"><button type="button" id="dx">Cancel</button><button class="ok" type="button" id="dok">Use</button></div></div></form></dialog>
 <svg id="cache" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
 <div id="lifthand" role="alertdialog" aria-labelledby="lifttitle" hidden>
  <h2 id="lifttitle">Lift the pen by hand</h2>

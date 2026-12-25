@@ -6,6 +6,7 @@ is what gets plotted.
 ![Plotterey](docs/plotterey.png)
 
 - layers <3
+- got a PNG? drop it in and click **Convert to SVG**
 - A4, A3, sth: drop a photo of it and place the svg on top
 - mapping and aspect ratio, stuff that you see on screen actually lands where you'd expect it
 - preview of the real pen path + dry runs
@@ -48,13 +49,20 @@ Without installing, use `uv run plotterey` in this folder.
 4. Drop your SVGs. **Preview**, then **Plot**.
 5. After a layer, swap the pen and click **Next layer**, or **Done** to stop there.
 
-**Layers.** Click one to plot only that one. ○ is still to plot, ✓ is plotted; click the icon to switch.
+**Layers.** Click one to plot only that one. The pen is still to plot, ✓ is plotted, the crossed-out pen is never plotted; click the icon to switch.
+
+**Right-click a layer** (or a photo) for **Print**, **Don't print** and **Background**. Only layers set to Print are
+plotted. A background lies under everything else; a photo is always one, and can be converted to SVG there.
 
 **Stop.** Click **Pause** or press the button on the plotter. **Abort** ends the plot. If the arm runs
 into something, pull the power plug.
 
 **Moving the arm by hand.** Click the pen icon, then **Free the arm**. After that, or if the plotter was
 unplugged or lost power, click **Home** again as in step 1.
+
+**PNG to SVG.** Drop the picture in and click **Convert to SVG**. On its layer, **Line** draws thin lines once,
+**Hollow** draws the outline of shapes and **Filled** fills them. The arrow saves the layer as an SVG.
+It is for drawings and solid shapes, not for shaded photos.
 
 **Text in an SVG** is skipped. Convert it to paths first.
 
