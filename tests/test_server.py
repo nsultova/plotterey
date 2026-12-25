@@ -177,3 +177,10 @@ def test_answers_name_the_request_they_belong_to(site):
         assert receive(socket, "plan")["re"] == 9
         socket.send_json({"do": "job_plan", "re": 10})
         assert receive(socket, "error")["re"] == 10
+
+
+def test_the_browser_always_checks_for_newer_files(site):
+    reply = site().get("/web/app.js")
+    assert reply.headers["cache-control"] == "no-cache"
+    again = site().get("/web/app.js", headers={"if-none-match": reply.headers["etag"]})
+    assert (again.status_code, again.headers["cache-control"]) == (304, "no-cache")

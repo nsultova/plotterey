@@ -30,6 +30,15 @@ UPDATES_PER_SECOND = 30
 log = logging.getLogger("plotterey")
 
 
+class FreshFiles(StaticFiles):
+    """After an update the browser must not mix old files with new ones."""
+
+    def file_response(self, *args, **kwargs):
+        reply = super().file_response(*args, **kwargs)
+        reply.headers["cache-control"] = "no-cache"
+        return reply
+
+
 class Gate:
     """Lets in only this computer's own Plotterey page, not other websites."""
 
@@ -215,7 +224,7 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
             Route("/api/photo", add_photo, methods=["POST"]),
             Route("/api/photo/{sha}", photo),
             WebSocketRoute("/ws", live),
-            Mount("/web", StaticFiles(directory=web)),
+            Mount("/web", FreshFiles(directory=web)),
         ],
         lifespan=lifespan,
     )
