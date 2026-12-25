@@ -5,12 +5,12 @@ is what gets plotted.
 
 ![Plotterey](docs/plotterey.png)
 
-- Several SVGs as layers, each with its own pen, size and tilt
-- A4, A3, or a painting: drop a photo of it and place the drawing on top
-- Preview of the real pen path, and a dry run with the pen lifted
-- Pause, continue or abort at any time
-- One layer after the other, with a pen swap in between
-- Your signature, ready on every artwork
+- layers <3
+- A4, A3, sth: drop a photo of it and place the svg on top
+- mapping and aspect ratio, stuff that you see on screen actually lands where you'd expect it
+- preview of the real pen path + dry runs
+- pause, continue or abort at any time, no painful watch-as-your-art-gets-butchered anymore
+- layerwise, you can now swap a pen properly in-between
 
 ## Install
 
@@ -58,15 +58,11 @@ unplugged or lost power, click **Home** again as in step 1.
 
 **Text in an SVG** is skipped. Convert it to paths first.
 
-## Your signature
+## Additional
 
 Put it at `personal/signature/signature.svg` and it is added to every artwork. Git ignores `personal/`,
 so make your own backup of it.
 
-## Your data
+Your current work is saved in `~/.local/share/plotterey/`
 
-Your current work is saved in `~/.local/share/plotterey/`. Nothing leaves your computer.
 
-## For developers
-
-The design is in `docs/superpowers/specs/`. Run the tests with `tests/run.sh`.
