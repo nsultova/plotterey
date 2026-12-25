@@ -188,11 +188,21 @@ h1 {
 
 .lh {
   display: grid;
-  grid-template-columns: 20px 1fr 36px;
+  grid-template-columns: 20px 1fr 30px 36px;
   gap: 12px;
   align-items: center;
   height: 48px;
   margin-right: -8px;
+}
+
+.lh .mark {
+  width: 30px;
+  margin-right: -10px;
+  color: var(--soft);
+}
+
+.lh .mark[aria-pressed=true] {
+  color: var(--ink);
 }
 
 .lh .name {

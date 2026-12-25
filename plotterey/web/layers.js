@@ -57,10 +57,20 @@ const ordered = () => [...state.layers.filter(l => !l.sign), ...state.layers.fil
 export const visibleLayers = () => ordered().filter(l => !l.hide);
 export const selectedLayer = () => layerById(state.selected);
 
-/** What Preview and Plot use: the selected layer, or every visible one. */
+/** What Preview and Plot use: the selected layer, or every visible one still to plot. */
 export function scope() {
   const layer = selectedLayer();
-  return layer && !layer.hide ? [layer] : visibleLayers();
+  if (layer && !layer.hide) return [layer];
+  const visible = visibleLayers(), left = visible.filter(l => !l.plotted);
+  return left.length ? left : visible; // all plotted: a new sheet starts from the beginning
+}
+
+/** Mark layers as plotted, or as still to plot. A plotted layer is no longer the chosen one. */
+export function markPlotted(ids, plotted) {
+  for (const layer of ids.map(layerById).filter(Boolean)) {
+    layer.plotted = plotted;
+    if (plotted && state.selected === layer.id) state.selected = null;
+  }
 }
 
 /** Layers with the same colour, tip and heights share one pass. */
@@ -159,7 +169,8 @@ export function remember() {
 export function undo() {
   const before = past.pop();
   if (!before || state.run || state.step) return false;
-  state.layers = before.layers.map(l => ({ ...l, key: null }));
+  // What is on the paper cannot be undone.
+  state.layers = before.layers.map(l => ({ ...l, key: null, plotted: (layerById(l.id) || l).plotted }));
   state.selected = before.selected;
   return true;
 }
@@ -197,6 +208,7 @@ export function addSvg(text, name, signature = false) {
       pen: signature ? newPen(SIGNATURE_COLOUR) : penFor(geo.color),
       fill: !signature && geo.shapes.length > 0,
       hide: false,
+      plotted: false,
       sign: signature,
     });
   }
@@ -219,7 +231,7 @@ export function placeSignature() {
 export function copyLayer(layer) {
   remember();
   const copy = {
-    ...layer, id: ++lastId, at: { ...layer.at, x: layer.at.x + 8, y: layer.at.y + 8 }, key: null, sign: false,
+    ...layer, id: ++lastId, at: { ...layer.at, x: layer.at.x + 8, y: layer.at.y + 8 }, key: null, sign: false, plotted: false,
     name: layer.name.replace(/( copy)?$/, ' copy'),
   };
   state.layers.splice(state.layers.indexOf(layer) + 1, 0, copy);
@@ -249,6 +261,7 @@ export function newCanvas() {
   placeSignature();
   const [w, h] = size();
   for (const l of state.layers) {
+    l.plotted = false;
     if (!l.sign && (l.at.x > w || l.at.y > h || l.at.x < 0 || l.at.y < 0)) { l.at.x = w / 2; l.at.y = h / 2; }
   }
 }
@@ -265,7 +278,7 @@ export function saveable() {
   };
   const layers = state.layers.map(l => ({
     id: l.id, name: l.name, geo: l.sign ? null : l.geo, at: indexIn(places, l.at), pen: indexIn(pens, l.pen),
-    fill: l.fill, hide: l.hide, sign: l.sign,
+    fill: l.fill, hide: l.hide, sign: l.sign, plotted: !!l.plotted,
   }));
   const p = state.painting;
   return {
@@ -316,7 +329,7 @@ export function addSignature(text) {
   const selected = state.selected;
   addSvg(text, 'Signature', true);
   const layer = state.layers.find(l => l.sign);
-  if (saved && layer) Object.assign(layer, { at: saved.at, pen: saved.pen, fill: saved.fill, hide: saved.hide });
+  if (saved && layer) Object.assign(layer, { at: saved.at, pen: saved.pen, fill: saved.fill, hide: saved.hide, plotted: saved.plotted });
   state.selected = selected;
 }
 

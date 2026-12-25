@@ -319,6 +319,10 @@ async def plot_flow(site, page, folder):
     assert sum(map(len, site.board.drawn)) == drawn_when_paused, "drawing went on while paused"
     await page.click("#go")  # Continue
     await page.wait("document.querySelector('#say') && document.querySelector('#say').innerText === 'Swap the pen'", 30, "the pen swap")
+    buttons = "[document.querySelector('#alt').innerText, document.querySelector('#go').innerText]"
+    marks = "[...document.querySelectorAll('#layers [data-mark]')].map(b => b.getAttribute('aria-pressed'))"
+    assert await page.js(buttons) == ["Done", "Next layer"], await page.js(buttons)
+    assert await page.js(marks) == ["true", "false"], f"plotted marks at the swap: {await page.js(marks)}"
     await page.screenshot(SHOTS / "plotterey-sand-swap.png")
     assert not await page.overflow(), f"swap: {await page.overflow()}"
     await page.click("#pens .sw")  # the next pen is a brush after all
@@ -336,7 +340,7 @@ async def plot_flow(site, page, folder):
     lowered = {c for c in site.board.log[log_before:] if c.startswith("SC,5,")}
     assert f"SC,5,{servo_value(5.95)}" in lowered, f"the brush's draw height did not reach the plotter: {lowered}"
     screen = await page.js(SCREEN_STROKES)
-    drawn = site.board.drawn
+    drawn = list(site.board.drawn)
     assert len(drawn) >= 3, f"only {len(drawn)} lines drawn"
     worst = max(near_line(p, screen) for line in drawn for p in line)
     assert worst <= 0.02, f"a drawn point is {worst:.4f} mm from the lines on screen"
@@ -344,6 +348,25 @@ async def plot_flow(site, page, folder):
     assert missed <= 0.02, f"a line on screen was not drawn ({missed:.4f} mm)"
     corner = min(math.dist(p, (100, 60)) for line in screen for p in line)
     assert corner < 0.01, f"the square is not where the SVG puts it ({corner:.4f} mm)"
+    # Marks: what is plotted stays marked, a click puts it back on the list, and All means what is still to plot.
+    assert await page.js(marks) == ["true", "true"], f"plotted marks at the end: {await page.js(marks)}"
+    await asyncio.sleep(0.8)
+    await page.reload()
+    await page.wait(f"JSON.stringify({marks}) === '[\"true\",\"true\"]'", what="the marks after a reload")
+    await page.click("#layers .layer:nth-child(2) [data-mark]")
+    await page.wait("document.querySelector('#est')?.innerText.startsWith('1 pen ')", what="only the layer still to plot")
+    await page.click("#layers .layer:nth-child(1) [data-mark]")
+    await page.wait("document.querySelector('#est')?.innerText.startsWith('2 pens')", what="both to plot again")
+    before = len(site.board.drawn)
+    await page.click("#go")
+    await page.wait("document.querySelector('#go').innerText === 'Next layer' && !document.querySelector('#go').disabled", 30, "the second swap")
+    after_first = len(site.board.drawn)
+    assert after_first > before
+    await page.click("#alt")  # Done: the rest is for later
+    await page.wait("document.querySelector('#go').innerText === 'Plot' && !document.querySelector('#go').disabled", what="ready for the next pick")
+    assert await page.js(marks) == ["true", "false"], await page.js(marks)
+    await page.wait("document.querySelector('#est')?.innerText.startsWith('1 pen ')", what="the remaining layer")
+    assert len(site.board.drawn) == after_first, "Done drew something"
     print(f"     preview {clock}, {len(drawn)} lines drawn, within {worst:.4f} mm of the screen")
 
 

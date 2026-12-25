@@ -14,7 +14,7 @@ Build Plotterey, a local app that shows the table at true scale and plots exactl
 ## Next action
 With the owner present and the plotter visible: `uv run plotterey --check` (stage 1, moves nothing). Then stage 2 with NO pen: Home, 50 mm moves on each axis, measured with a ruler. Get the owner's confirmation before each next stage.
 
-Up/Down in the small panel works on the real plotter (owner, 2026-12-25). The owner is now trying a first run; sideways movement (stages 2 and 3) has not been measured yet.
+Up/Down in the small panel works on the real plotter (owner, 2026-12-25). The owner's first real plot worked (2026-12-25). Not confirmed yet: size measured with a ruler, abort mid-plot, alignment on a painting, two pens in one plot. Layers now carry a plotted mark; a swap offers Done / Next layer.
 
 ## Decisions
 - Lifting never lowers. Without a known pen, travel is at the full 17 mm. Do not relax.

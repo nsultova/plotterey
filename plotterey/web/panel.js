@@ -15,6 +15,12 @@ const icon = (d, extra = '') => `<svg class="i" viewBox="0 0 20 20" ${extra}><pa
 export const CHEVRONS = { '0,-1': 'M5 12l5-5 5 5', '0,1': 'M5 8l5 5 5-5', '-1,0': 'M12 5l-5 5 5 5', '1,0': 'M8 5l5 5-5 5' };
 export { icon };
 const eye = hidden => `<svg class="i" viewBox="0 0 20 20"><path d="M2.5 10S5.500 5 10 5s7.500 5 7.500 5-3 5-7.500 5-7.500-5-7.500-5z"/>${hidden ? '<path d="M4 16L16 4"/>' : '<circle cx="10" cy="10" r="2"/>'}</svg>`;
+/** An empty circle is still to plot, a check is on the paper, a dot is being drawn. */
+function mark(layer) {
+  const job = activeJob(), drawing = job?.state === 'plotting' && state.run?.groups?.[job.pass]?.includes(layer.id);
+  const inner = drawing ? '<circle cx="10" cy="10" r="2.5" fill="currentColor"/>' : layer.plotted ? '<path d="M6.800 10.200l2.300 2.300 4.200-4.700"/>' : '';
+  return `<svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/>${inner}</svg>`;
+}
 const COPY = icon('M7 7h9v9H7zM4 13V4h9');
 const BIN = icon('M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10');
 const PLAY = '<path d="M6.500 4l9 6-9 6z" fill="currentColor"/>';
@@ -57,7 +63,7 @@ export function status() {
 
 function row(layer) {
   const chosen = state.selected == layer.id, width = layer.geo.w * layer.at.scale, name = escapeHtml(layer.name);
-  const header = `<div class="lh"><button class="sw" data-pick="${layer.id}" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button><button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
+  const header = `<div class="lh"><button class="sw" data-pick="${layer.id}" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button><button class="ib mark" data-mark="${layer.id}" aria-pressed="${!!layer.plotted}" aria-label="${name} is plotted">${mark(layer)}</button><button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
   if (!chosen) return `<div class="layer ${layer.hide ? 'off' : ''}">${header}</div>`;
   const fill = layer.geo.shapes.length
     ? `<button data-fill="" aria-pressed="${!layer.fill}">Hollow</button><button data-fill="1" aria-pressed="${layer.fill}">Filled</button>` : '';
@@ -188,13 +194,14 @@ function plotBar(job, set, say, clock) {
   const reason = !server.connected ? 'Connect the plotter' : !server.homed ? 'Set Home first' : '';
   const sure = state.aligned && !!server.home && state.alignedHome === server.home;
   const mustAlign = !reason && job.needs_placement && isPainting() && !sure;
-  set(job.state === 'error' ? 'End' : 'Abort', mustAlign ? 'Align' : 'Continue', true, !reason, 'abort', mustAlign ? 'align' : 'resume');
+  const swapping = job.state === 'swapping';
+  set(job.state === 'error' ? 'End' : swapping ? 'Done' : 'Abort', mustAlign ? 'Align' : swapping ? 'Next layer' : 'Continue', true, !reason, 'abort', mustAlign ? 'align' : 'resume');
   $('#go').title = reason;
   if (!server.connected) say(job.error || 'Connect the plotter', 'bad');
   else if (!server.homed) say(HOME_HINT);
   else if (mustAlign) say('Align the corners again');
   else if (job.state === 'error') say('Ready to continue');
-  else if (job.state === 'swapping') left.innerHTML = '<span id="say">Swap the pen</span>' + jobPen(job);
+  else if (swapping) left.innerHTML = '<span id="say">Swap the pen</span>' + jobPen(job);
   else left.innerHTML = '<span id="say">Paused</span>' + clock;
 }
 

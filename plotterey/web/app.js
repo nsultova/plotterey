@@ -9,7 +9,7 @@ import {
 } from './geometry.js';
 import {
   addSignature, addSvg, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
-  isPainting, layerById, newCanvas, newPen, placement, remember, restore, saveable, scope, selectedLayer, state,
+  isPainting, layerById, markPlotted, newCanvas, newPen, placement, remember, restore, saveable, scope, selectedLayer, state,
   strokes, tableFootprint, toMachine, undo,
 } from './layers.js';
 import {
@@ -231,16 +231,28 @@ function plot(anyway = false) {
     const placement = currentPlacement();
     whenFree(() => send('plot', { id: plan.id, placement }));
     // What the job was made with: needed to continue it with changed pens.
-    state.jobInfo = { id: plan.id, groups, pens: passes.map(p => p.pen) };
+    state.jobInfo = { id: plan.id, groups, pens: passes.map(p => p.pen), marked: 0 };
+    markPlotted(groups.flat(), false);
     state.run = { mode: 'plot', plan: preparePlan(plan), groups, time: 0, sentAt: performance.now(), started: false };
     closePen(false);
     scheduleSave();
   });
 }
 
+/** Layers whose pass is finished are on the paper now. */
+function markFinished() {
+  const info = state.jobInfo, job = server.job;
+  if (!info || info.id !== job?.id || job.pass <= (info.marked || 0)) return;
+  markPlotted(info.groups.slice(info.marked || 0, job.pass).flat(), true);
+  info.marked = job.pass;
+  panel();
+  scheduleSave();
+}
+
 /** Follow the server's job: found after a reload or from another tab, progress, its end. */
 function followJob() {
   const job = activeJob(), run = state.run;
+  markFinished();
   if (job) {
     if (run?.mode !== 'plot') {
       if (run?.mode === 'preview') stopPreview();
@@ -489,7 +501,8 @@ function onState() {
   ]);
   if (key !== barKey) {
     barKey = key;
-    bar();
+    if (state.run?.mode === 'plot') panel(); // the marks follow the plot
+    else bar();
     if (!state.run && !state.step) estimate();
   }
   scene();
@@ -635,6 +648,9 @@ function onClick(event) {
       } else if (data.hide) {
         const layer = layerById(data.hide);
         layer.hide = !layer.hide;
+      } else if (data.mark) {
+        const layer = layerById(data.mark);
+        layer.plotted = !layer.plotted;
       } else if (data.sel) {
         state.selected = state.selected == data.sel ? null : +data.sel;
       } else if ('fill' in data) {
