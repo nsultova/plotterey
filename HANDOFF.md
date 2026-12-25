@@ -14,7 +14,7 @@ Build Plotterey, a local app that shows the table at true scale and plots exactl
 ## Next action
 With the owner present and the plotter visible: `uv run plotterey --check` (stage 1, moves nothing). Then stage 2 with NO pen: Home, 50 mm moves on each axis, measured with a ruler. Get the owner's confirmation before each next stage.
 
-The owner first wants to try Up/Down in the Pen window (no Home needed, no sideways movement).
+Up/Down in the small panel works on the real plotter (owner, 2026-12-25). The owner is now trying a first run; sideways movement (stages 2 and 3) has not been measured yet.
 
 ## Decisions
 - Lifting never lowers. Without a known pen, travel is at the full 17 mm. Do not relax.
