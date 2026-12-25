@@ -43,11 +43,12 @@ Without installing, use `uv run plotterey` in this folder.
 ## Plot
 
 1. Switch the plotter on. Slide the arm to the back-left corner and click **Home**.
-2. Put the corner of the paper under the pen. For a painting, drop a photo named like `60x80cm.jpg`
+2. Put the corner of the paper under the pen holder. For a painting, drop a photo named like `60x80cm.jpg`
    (width × height) and align it by pointing at two corners.
-3. Click the pen icon at the top right and set how high the pen is **Up** and **Down**.
-4. Drop your SVGs. **Preview**, then **Plot**.
-5. After a layer, swap the pen and click **Next layer**, or **Done** to stop there.
+3. Click the pen icon at the top right, then **Down**. Put the pen in so its tip barely touches the paper, and tighten it.
+4. Click **Up**. The tip must be clear of the paper. If lines come out faint, set **Down** a little lower.
+5. Drop your SVGs. **Preview**, then **Plot**.
+6. After a layer, swap the pen and click **Next layer**, or **Done** to stop there.
 
 **Layers.** Click one to plot only that one. The pen is still to plot, ✓ is plotted, the crossed-out pen is never plotted; click the icon to switch.
 
