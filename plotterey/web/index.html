@@ -27,7 +27,18 @@
  <div class="step"><button type="button" class="ib" data-step="-5" aria-label="5 % lower"><svg class="i" viewBox="0 0 20 20"><path d="M10 4v12M5 11l5 5 5-5"/></svg></button><input type="range" id="height" min="0" max="100" aria-label="Height"><button type="button" class="ib" data-step="5" aria-label="5 % higher"><svg class="i" viewBox="0 0 20 20"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button><output id="percent"></output></div>
  <button type="button" id="free">Free the arm</button>
 </div>
+<div id="help" popover aria-label="Help">
+ <ol>
+  <li>Slide the arm to the back-left corner, then click <b>Home</b>.</li>
+  <li>Put the corner of the paper under the pen.</li>
+  <li>Set how high the pen is <b>Up</b> and <b>Down</b> with the pen icon.</li>
+  <li>Drop in an SVG, then <b>Preview</b> and <b>Plot</b>.</li>
+ </ol>
+ <p>Click a layer to plot only that one. ○ is still to plot, ✓ is plotted.</p>
+ <p>In trouble? <b>Pause</b>, or press the button on the plotter.</p>
+</div>
 <main><svg id="scene" role="img" aria-label="The table seen from above"><defs><linearGradient id="x"/></defs><g id="gC"></g><g id="gR"></g><g id="gA"></g><g id="gI" fill="none" stroke-linejoin="round" stroke-linecap="round"></g><g id="gT"></g></svg>
+ <button class="ib" id="helpbutton" popovertarget="help" aria-label="Help"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M7.900 8a2.100 2.100 0 1 1 3.200 1.800c-.7.4-1.100.8-1.100 1.600M10 13.600v.1"/></svg></button>
  <button class="ib" id="setupbutton" aria-label="Pen up and down" aria-expanded="false"><svg class="i" viewBox="0 0 20 20"><path d="M6 2.500h5v8L8.500 15.500 6 10.500zM6 10.500h5M16 17V8M13.500 10.500L16 8l2.500 2.500"/></svg></button>
  <button class="ib" id="eye" aria-label="Show the plotter"><svg class="i" viewBox="0 0 20 20"><path d="M2 5h16M7 2.5v11M5 13.500h4M7 13.500v3"/></svg></button>
  <div id="pad"></div><div id="status" aria-live="polite"></div><div id="toast" role="status" hidden></div></main>

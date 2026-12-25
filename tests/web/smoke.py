@@ -413,7 +413,13 @@ async def looks(site, page, folder):
         raise AssertionError(f"{what}: the pen is not at {share} %: {pen_commands()[-6:]}")
 
     await page.escape()
-    await page.click("#setupbutton")
+    await page.click("#helpbutton")
+    await page.wait("document.querySelector('#help').matches(':popover-open')", what="the help")
+    box = await page.js("(() => { const r = document.querySelector('#help').getBoundingClientRect(); return [r.left, r.top, innerHeight - r.bottom, innerWidth - r.right] })()")
+    assert min(box) >= 0, f"the help is cut off: {box}"
+    await page.screenshot(SHOTS / "plotterey-sand-help.png")
+    await page.drag("#setupbutton", 0)  # a real click elsewhere closes it, and does its own work too
+    await page.wait("!document.querySelector('#help').matches(':popover-open') && !document.querySelector('#setup').hidden", what="the help closed, the panel open")
     await asyncio.sleep(0.3)
     assert len(pen_commands()) == before, "opening the panel moved the pen"
     assert await page.js("document.querySelector('[data-step]').disabled"), "the arrows work before Up or Down is chosen"

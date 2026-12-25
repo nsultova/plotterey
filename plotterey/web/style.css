@@ -717,6 +717,41 @@ footer {
   box-shadow: 0 8px 30px rgba(0, 0, 0, .2);
 }
 
+#helpbutton {
+  position: absolute;
+  top: 14px;
+  right: 96px;
+}
+
+#help {
+  position: fixed;
+  inset: 58px 16px auto auto;
+  width: 300px;
+  margin: 0;
+  padding: 18px 20px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .2);
+  line-height: 1.45;
+}
+
+#help ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+#help li {
+  margin-bottom: 8px;
+}
+
+#help p {
+  margin: 0;
+  padding-top: 10px;
+  color: var(--soft);
+}
+
 #setupbutton {
   position: absolute;
   top: 14px;
