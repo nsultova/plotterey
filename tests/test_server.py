@@ -1,3 +1,4 @@
+import re
 import time
 
 import pytest
@@ -179,8 +180,21 @@ def test_answers_name_the_request_they_belong_to(site):
         assert receive(socket, "error")["re"] == 10
 
 
-def test_the_browser_always_checks_for_newer_files(site):
-    reply = site().get("/web/app.js")
-    assert reply.headers["cache-control"] == "no-cache"
-    again = site().get("/web/app.js", headers={"if-none-match": reply.headers["etag"]})
-    assert (again.status_code, again.headers["cache-control"]) == (304, "no-cache")
+def test_changed_files_get_a_new_address(site):
+    """Otherwise the browser may mix files it kept from before with new ones."""
+    client = site()
+    (site.folder / "web/index.html").write_text('<script type="module" src="/web/app.js"></script>')
+
+    def address():
+        return re.search(r'src="([^"]+)"', client.get("/").text)[1]
+
+    before = address()
+    assert before != "/web/app.js"
+    assert client.get(before).text == "export {}"
+    assert client.get(before).headers["cache-control"] == "no-cache"
+    assert address() == before
+    (site.folder / "web/pens.js").write_text("export const changed = 1")
+    after = address()
+    assert after != before
+    # relative imports follow: ./pens.js from the new address is new as well
+    assert "changed" in client.get(after.replace("app.js", "pens.js")).text

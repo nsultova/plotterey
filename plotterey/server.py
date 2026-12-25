@@ -2,15 +2,17 @@
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
 import json
 import logging
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.requests import HTTPConnection
-from starlette.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -30,8 +32,22 @@ UPDATES_PER_SECOND = 30
 log = logging.getLogger("plotterey")
 
 
+def edition(web: Path) -> str:
+    """A name for the interface files as they are now."""
+    digest = hashlib.sha256()
+    for file in sorted(p for p in web.rglob("*") if p.is_file()):
+        digest.update(f"{file.relative_to(web)} {file.stat().st_mtime_ns} {file.stat().st_size}".encode())
+    return digest.hexdigest()[:12]
+
+
 class FreshFiles(StaticFiles):
-    """After an update the browser must not mix old files with new ones."""
+    """After an update the browser must not mix old files with new ones.
+
+    The page asks for its files under the current edition's name, so changed files have a new address.
+    """
+
+    def get_path(self, scope) -> str:
+        return re.sub(r"^edition-[0-9a-f]+/", "", super().get_path(scope))
 
     def file_response(self, *args, **kwargs):
         reply = super().file_response(*args, **kwargs)
@@ -155,9 +171,8 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
             reply = RedirectResponse("/", 303)
             reply.set_cookie(COOKIE, token, httponly=True, samesite="strict")
             return reply
-        return FileResponse(
-            web / "index.html", headers={"content-security-policy": POLICY, "cache-control": "no-store"}
-        )
+        text = (web / "index.html").read_text().replace('"/web/', f'"/web/edition-{edition(web)}/')
+        return HTMLResponse(text, headers={"content-security-policy": POLICY, "cache-control": "no-store"})
 
     async def signature(request):
         file = personal / "signature" / "signature.svg"
