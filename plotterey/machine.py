@@ -96,6 +96,7 @@ class Machine:
         self._steps = (0, 0)
         self._height: float | None = None  # unknown until the first lift
         self._down = False
+        self._low = False  # set by eye, so it may touch the work
         self._pen_moved_at = 0.0
         self._hover_at: Point = (0.0, 0.0)  # where the height was last set by eye
         self._since_check = 0  # ms of movement
@@ -110,7 +111,8 @@ class Machine:
 
     @property
     def pen_down(self) -> bool:
-        return self._down
+        """Whether the pen touches the work, or might."""
+        return self._down or self._low
 
     @property
     def height(self) -> float | None:
@@ -168,7 +170,9 @@ class Machine:
     def set_height(self, mm: float) -> None:
         """Move the pen slowly to a height, for adjusting it by eye."""
         self._send(f"SC,11,{SERVO_SLOW}")
+        self._low = True
         self._move_pen(min(LIFT_TRAVEL, max(0.0, mm)), down=False, per_percent=_SLOW)
+        self._low = mm < LIFT_TRAVEL
         self._send(f"SC,11,{SERVO_UP}")
         self._hover_at = self.position
 
@@ -178,13 +182,13 @@ class Machine:
         wait = _servo_wait(change, per_percent or (_DOWN if down else _UP))
         self._down = self._down or down  # true from the first moment it could touch
         self._send(f"SP,{0 if down else 1}" + (f",{wait}" if wait else ""))
-        self._height, self._down = mm, down
+        self._height, self._down, self._low = mm, down, False
         self._pen_moved_at = time.monotonic()
 
     def emergency_lift(self) -> None:
         """Get the pen off the work and stop, whatever else went wrong."""
         self.homed = False
-        self._height, self._down = None, False
+        self._height, self._down, self._low = None, False, False
         up = ["SP,3", "ES"] if self._ebb.version >= (3, 0, 1) else ["ES", "SP,1"]
         for text in [f"SC,4,{SERVO_HIGH}", *up]:
             try:

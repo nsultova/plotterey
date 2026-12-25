@@ -335,7 +335,7 @@ async def plot_flow(site, page, folder):
                     what="the job found again after reload, with its lines")
     await page.wait("document.querySelector('#go').innerText === 'Plot'", 30, "the end of the plot")
     lowered = {c for c in site.board.log[log_before:] if c.startswith("SC,5,")}
-    assert f"SC,5,{servo_value(6)}" in lowered, f"the brush's draw height did not reach the plotter: {lowered}"
+    assert f"SC,5,{servo_value(5.95)}" in lowered, f"the brush's draw height did not reach the plotter: {lowered}"
     screen = await page.js(SCREEN_STROKES)
     drawn = site.board.drawn
     assert len(drawn) >= 3, f"only {len(drawn)} lines drawn"
@@ -378,13 +378,33 @@ async def looks(site, page, folder):
     await page.click("#theme")
     await page.click("#sigslot .sw")
     await page.wait("!document.querySelector('#wheel').hidden")
-    await page.click("#dip")
-    for _ in range(100):
-        if any(c.startswith("SP,0") for c in pen_commands()[before:]):
-            break
-        await asyncio.sleep(0.05)
-    else:
-        raise AssertionError("Test did not touch the paper")
+    async def reaches(share, what):
+        want = f"SC,4,{servo_value(round(share * 17) / 100)}"
+        for _ in range(100):
+            if pen_commands()[-1].startswith("SC,11") and [c for c in pen_commands() if c.startswith("SC,4")][-1] == want:
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"{what}: the pen is not at {share} %: {pen_commands()[-6:]}")
+
+    assert await page.js("document.querySelector('[data-step]').disabled"), "the arrows work before Up or Down is chosen"
+    await page.click("[data-pen=down]")
+    await reaches(30, "Down")
+    await page.click("[data-step='-5']")
+    await reaches(25, "5 % lower")
+    for _ in range(3):  # faster than the pen can follow
+        await page.click("[data-step='5']")
+    await reaches(40, "three times 5 % higher")
+    assert await page.js("document.querySelector('#percent').innerText") == "40 %"
+    await page.click("[data-pen=up]")
+    await reaches(60, "Up")
+    await page.click("[data-pen=down]")
+    await reaches(40, "Down remembers")
+    assert not await page.overflow(), f"pen: {await page.overflow()}"
+    box = await page.js("(() => { const r = document.querySelector('#wheel').getBoundingClientRect(); return [r.top, innerHeight - r.bottom] })()")
+    assert min(box) >= 0, f"the pen window is cut off: {box}"
+    clipped = await page.js("[...document.querySelectorAll('#lift text')].filter(t => { const b = t.getBBox(); return b.x + b.width > 184 }).length")
+    assert not clipped, "a pen height is cut off"
+    await page.screenshot(SHOTS / "plotterey-sand-pendown.png")
     await asyncio.sleep(0.6)
     after_test = len(site.board.log)
     await page.escape()
@@ -439,12 +459,12 @@ async def looks(site, page, folder):
     await page.screenshot(shots / "plotterey-dark-size.png")
     await page.click("#dok")
     await page.wait("document.querySelector('#dim').innerText === '45 × 30 cm'", what="the painting from the dialog")
-    # The cable is pulled while Test has the pen down, with no plot running.
+    # The cable is pulled while the pen is set down by eye, with no plot running.
     seen = []
-    site.board.on_command = lambda text: (seen.append(text), any(t.startswith("SP,0") for t in seen[:-1]) and site.board.unplug())
+    site.board.on_command = lambda text: (seen.append(text), any(t.startswith("SC,4,") and t != f"SC,4,{servo_value(17)}" for t in seen[:-1]) and site.board.unplug())
     await page.click("#sigslot .sw")
     await page.wait("!document.querySelector('#wheel').hidden")
-    await page.click("#dip")
+    await page.click("[data-pen=down]")
     await page.wait("!document.querySelector('#lifthand').hidden", what="'Lift the pen by hand' outside a plot")
     await page.click("#lifted")
     site.board.on_command = None
@@ -499,7 +519,7 @@ async def saved(site, page, folder):
     await page.click("#lower")
     await page.wait(f"document.querySelector('#hoverheight').innerText !== {json.dumps(start)}", what="a lower pen")
     first = await page.js("document.querySelector('#hoverheight').innerText")
-    assert (start, first) == ("17.0 mm", "10.0 mm"), f"the first lower should go to the pen's lift height: {start}, {first}"
+    assert (start, first) == ("17.0 mm", "10.2 mm"), f"the first lower should go to the pen's lift height: {start}, {first}"
     await page.click("#lower")
     await page.wait("document.querySelector('#hoverheight').innerText === '9.5 mm'", what="then half a millimetre")
     lowered = "9.5 mm"

@@ -64,7 +64,6 @@ def _commands(controller: Controller) -> dict:
         "release": lambda m: controller.release(),
         "move": lambda m: controller.move(float(m["x"]), float(m["y"]), m.get("hover") is True),
         "height": lambda m: controller.height(float(m["mm"])),
-        "test_pen": lambda m: controller.test_pen(m["pen"]),
         "park": lambda m: controller.park(float(m["x"]), float(m["y"])),
         "plot": lambda m: controller.plot(int(m["id"]), m.get("placement")),
         "dry_run": lambda m: controller.dry_run(m["outlines"]),
@@ -181,8 +180,16 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
             return Response(status_code=404)
         return Response(found[0], media_type=found[1], headers={"x-content-type-options": "nosniff"})
 
+    open_tabs = set()
+
     async def live(socket):
-        await Session(socket, controller).run()
+        open_tabs.add(socket)
+        try:
+            await Session(socket, controller).run()
+        finally:
+            open_tabs.discard(socket)
+            if not open_tabs:
+                controller.unwatched()
 
     @contextlib.asynccontextmanager
     async def lifespan(app):

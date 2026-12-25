@@ -131,6 +131,16 @@ def test_two_tabs_see_the_same_plot_and_only_one_runs(site):
         receive(two, "state", lambda m: m["job"]["state"] == "done")
 
 
+def test_closing_the_last_tab_lifts_a_lowered_pen(site):
+    with site() as client:
+        with client.websocket_connect(WS) as socket:
+            receive(socket, "state", lambda m: m["connected"])
+            socket.send_json({"do": "height", "mm": 5})
+            receive(socket, "state", lambda m: m["height"] == 5 and not m["busy"])
+        with client.websocket_connect(WS) as socket:
+            receive(socket, "state", lambda m: m["height"] == 17)
+
+
 def test_closing_the_tab_does_not_stop_the_plot(site):
     with site() as client:
         with client.websocket_connect(WS) as socket:

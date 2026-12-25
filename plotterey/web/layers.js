@@ -35,10 +35,11 @@ let lastId = 0;
 // Pens
 
 export const PRESETS = {
-  Fineliner: { tip: 0.3, up: 10, down: 5 },
-  Gel: { tip: 0.5, up: 10, down: 5 },
-  Marker: { tip: 1, up: 11, down: 5 },
-  Brush: { tip: 2, up: 13, down: 6 },
+  // Heights in mm of the lift's 17 mm: 60 % up and 30 % down, a little higher for thick pens.
+  Fineliner: { tip: 0.3, up: 10.2, down: 5.1 },
+  Gel: { tip: 0.5, up: 10.2, down: 5.1 },
+  Marker: { tip: 1, up: 11.05, down: 5.1 },
+  Brush: { tip: 2, up: 12.75, down: 5.95 },
 };
 
 export const newPen = (color, kind = 'Fineliner') => ({ color, kind, ...PRESETS[kind] });

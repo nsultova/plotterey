@@ -9,10 +9,12 @@ Build Plotterey, a local app that shows the table at true scale and plots exactl
 ## State
 - Done: plan tasks 1–7 (`plotterey/`, `plotterey/web/`, `tests/`, `README.md`), whole-branch review, all Critical and Important findings fixed. `tests/run.sh` is green.
 - In flight: plan task 8, hardware stages 1–7 (spec, "With the real plotter"). None done. No command has ever reached the real plotter.
-- Blocked: the plotter is not visible on USB (`lsusb | grep 04d8` is empty). The owner needs to check cable and power.
+- Hardware stage 1 done 2026-12-25: firmware 2.7.0, about 9.4 V, connected as /dev/ttyACM0. Nothing has moved yet.
 
 ## Next action
 With the owner present and the plotter visible: `uv run plotterey --check` (stage 1, moves nothing). Then stage 2 with NO pen: Home, 50 mm moves on each axis, measured with a ruler. Get the owner's confirmation before each next stage.
+
+The owner first wants to try Up/Down in the Pen window (no Home needed, no sideways movement).
 
 ## Decisions
 - Lifting never lowers. Without a known pen, travel is at the full 17 mm. Do not relax.

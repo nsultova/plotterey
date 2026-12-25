@@ -2,7 +2,7 @@
 
 import { escapeHtml } from './geometry.js';
 import {
-  isPainting, layerById, outOfReach, overTheEdge, scope, size, state, visibleLayers,
+  isPainting, layerById, outOfReach, overTheEdge, scope, selectedLayer, size, state, visibleLayers,
 } from './layers.js';
 import { server } from './link.js';
 import { shortNumber } from './photo.js';
@@ -82,6 +82,9 @@ export function panel() {
     e.setAttribute('aria-pressed', e.dataset.o === state.orientation);
     e.style.display = isPainting() ? 'none' : '';
   });
+  const penLayer = selectedLayer() || scope()[0] || state.layers.at(-1);
+  $('#penbutton').hidden = !penLayer;
+  if (penLayer) $('#penbutton').dataset.pick = penLayer.id;
   $('#eye').setAttribute('aria-pressed', state.showPlotter);
   $('#dim').textContent = `${shortNumber(w / 10)} × ${shortNumber(h / 10)} cm`;
   const p = isPainting() && state.painting?.url ? state.painting : null;

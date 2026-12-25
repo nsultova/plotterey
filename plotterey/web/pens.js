@@ -1,5 +1,5 @@
-// The pen window: colour, tip width, lift and draw heights, and a test touch.
-// Opening it never moves the pen. Dragging Lift or Draw moves the real pen, slowly, when it may move.
+// The pen window: colour, tip width, and how high the pen is when up and when down.
+// Opening it never moves the pen. Up, Down, the arrows and dragging move the real pen, slowly.
 
 import { clamp, radians } from './geometry.js';
 import { PRESETS, layerById, remember, state } from './layers.js';
@@ -8,9 +8,12 @@ import { scene } from './scene.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-const LIFT_TRAVEL = 17;
+const LIFT_TRAVEL = 17; // mm; shown as 0 to 100 %
+const GAP = 5; // %; up is at least this much above down
+const percent = mm => Math.round(mm / LIFT_TRAVEL * 100);
+const millimetres = value => Math.round(value * LIFT_TRAVEL) / 100;
 
-const C = { layer: null, h: 0, s: 0, v: 1, shown: null, dragging: null, moved: false };
+const C = { layer: null, h: 0, s: 0, v: 1, shown: null, active: null, dragging: null, moved: false };
 let hooks = { changed() {}, kept() {} };
 
 function hsv(hex) {
@@ -34,12 +37,12 @@ export function penMayMove() {
 
 // Heights are sent one at a time, only as the answer to what the owner does right now:
 // a wish that cannot be carried out at once is dropped, never kept for later.
-const WISH_LASTS = 600; // ms
+const WISH_LASTS = 2500; // ms; long enough to follow the pen's own slow movement
 let wanted = null, wantedAt = 0, sent = null, sentAt = 0, situation = '';
 
 export function setHeight(mm) {
-  if (!penMayMove()) { wanted = null; return false; }
-  wanted = clamp(Math.round(mm * 10) / 10, 0, LIFT_TRAVEL);
+  if (!penMayMove() && !heightUnderWay()) { wanted = null; return false; }
+  wanted = clamp(Math.round(mm * 100) / 100, 0, LIFT_TRAVEL);
   wantedAt = performance.now();
   sendHeight();
   return true;
@@ -47,13 +50,14 @@ export function setHeight(mm) {
 
 function sendHeight() {
   if (wanted === null) return;
-  if (!penMayMove() || performance.now() - wantedAt > WISH_LASTS) { wanted = null; return; }
-  if (sent !== null && performance.now() - sentAt < 2000) return; // the newest wish follows when this one is done
+  if (performance.now() - wantedAt > WISH_LASTS) { wanted = null; return; }
+  if (heightUnderWay()) return; // the newest wish follows when this one is done
+  if (!penMayMove()) { wanted = null; return; }
   if (wanted === server.height) { wanted = null; return; }
   sent = wanted;
   sentAt = performance.now();
   wanted = null;
-  C.moved = true;
+  if (penWindowOpen()) C.moved = true;
   send('height', { mm: sent });
 }
 
@@ -75,13 +79,10 @@ export function closePen(lift = true) {
   const wheel = $('#wheel');
   if (wheel.hidden) return;
   wheel.hidden = true;
-  if (C.moved && lift && penMayMove()) {
-    wanted = null;
-    sent = LIFT_TRAVEL;
-    sentAt = performance.now();
-    send('height', { mm: LIFT_TRAVEL });
-  }
+  wanted = null;
+  if (C.moved && lift) setHeight(LIFT_TRAVEL);
   C.moved = false;
+  C.active = null;
 }
 
 function paint(withText = true) {
@@ -93,7 +94,7 @@ function paint(withText = true) {
   $('#knob').style.background = colour;
   $('#val').value = C.v * 100;
   if (withText) $('#hex').value = colour;
-  for (const l of state.layers) if (l.pen === C.layer.pen) $$(`[data-pick="${l.id}"]`).forEach(b => { b.style.background = colour; });
+  for (const l of state.layers) if (l.pen === C.layer.pen) $$(`.sw[data-pick="${l.id}"]`).forEach(b => { b.style.background = colour; });
   drawLift();
   scene();
   hooks.changed();
@@ -110,9 +111,12 @@ function shownHeight(pen) {
 
 function drawLift() {
   const pen = C.layer.pen, y = heightY(shownHeight(pen));
-  const handle = (kind, v, label) => `<g class="g" data-g="${kind}"><rect x="0" y="${heightY(v) - 11}" width="170" height="22" fill="transparent"/><path d="M4 ${heightY(v)}H112" stroke="var(--${kind === 'up' ? 'soft' : 'accent'})" stroke-width="1.3" ${kind === 'up' ? 'stroke-dasharray="3 3"' : ''}/><circle cx="112" cy="${heightY(v)}" r="5.500" fill="var(--panel)" stroke="var(--${kind === 'up' ? 'soft' : 'accent'})" stroke-width="2"/><text x="124" y="${heightY(v) + 4}">${label}</text></g>`;
+  const handle = (kind, v, label) => `<g class="g" data-g="${kind}"><rect x="0" y="${heightY(v) - 11}" width="170" height="22" fill="transparent"/><path d="M4 ${heightY(v)}H98" stroke="var(--${kind === 'up' ? 'soft' : 'accent'})" stroke-width="1.3" ${kind === 'up' ? 'stroke-dasharray="3 3"' : ''}/><circle cx="98" cy="${heightY(v)}" r="5.500" fill="var(--panel)" stroke="var(--${kind === 'up' ? 'soft' : 'accent'})" stroke-width="2"/><text x="109" y="${heightY(v) + 4}">${label}</text></g>`;
   const width = clamp(pen.tip * 2.2, 1.5, 10);
-  $('#lift').innerHTML = `<path d="M0 150H184" stroke="var(--ink)" stroke-width="1.5"/><g transform="translate(46,${y})"><path d="M${-width / 2} 0H${width / 2}L8 -20H-8Z" fill="${pen.color}"/><path d="M-8-20H8V-200H-8Z" fill="var(--line)"/></g>${handle('up', pen.up, 'Lift ' + pen.up.toFixed(1))}${handle('down', pen.down, 'Draw ' + pen.down.toFixed(1))}`;
+  $('#lift').innerHTML = `<path d="M0 150H184" stroke="var(--ink)" stroke-width="1.5"/><g transform="translate(46,${y})"><path d="M${-width / 2} 0H${width / 2}L8 -20H-8Z" fill="${pen.color}"/><path d="M-8-20H8V-200H-8Z" fill="var(--line)"/></g>${handle('up', pen.up, `Up ${percent(pen.up)} %`)}${handle('down', pen.down, `Down ${percent(pen.down)} %`)}`;
+  $$('[data-pen]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pen === C.active));
+  $$('[data-step]').forEach(b => { b.disabled = !C.active; });
+  $('#percent').textContent = C.active ? `${percent(pen[C.active])} %` : '';
   $('#pre').innerHTML = Object.keys(PRESETS).map(k => `<button type="button" data-pre="${k}" aria-pressed="${pen.kind === k}">${k}</button>`).join('');
   $('#tip').value = pen.tip;
   $('#tipo').textContent = pen.tip.toFixed(1) + ' mm';
@@ -132,31 +136,35 @@ export function openPen(button) {
   if (!wheel.hidden && C.layer === layer) { closePen(); return; }
   remember();
   C.layer = layer;
-  C.shown = null;
+  C.shown = C.active = null;
   Object.assign(C, hsv(layer.pen.color.slice(1)));
   wheel.hidden = false;
-  const r = button.getBoundingClientRect();
-  wheel.style.left = '272px';
-  wheel.style.top = clamp(r.top - 60, 10, innerHeight - wheel.offsetHeight - (button.closest('footer') ? 78 : 10)) + 'px';
-  paint();
+  paint(); // first, so that its size is known
+  const r = button.getBoundingClientRect(), above = button.closest('main');
+  wheel.style.left = (above ? r.right - wheel.offsetWidth : 272) + 'px';
+  wheel.style.top = clamp(above ? r.bottom + 8 : r.top - 60, 10, Math.max(10, innerHeight - wheel.offsetHeight - 10)) + 'px';
 }
 
-/** Lower and lift once, right where the pen is. */
-async function test() {
+/** Bring the real pen to a height, or only the drawn one when there is none to move. */
+function moveTo(mm) {
+  C.shown = mm;
+  setHeight(mm);
+  drawLift();
+}
+
+/** Up or Down: the pen goes there, and from then on the arrows adjust that height. */
+function choose(kind) {
+  C.active = kind;
+  moveTo(C.layer.pen[kind]);
+}
+
+/** Set a height in percent. Up always stays above down. */
+function setPercent(kind, value) {
   const pen = C.layer.pen;
-  if (penMayMove()) {
-    C.moved = true;
-    send('test_pen', { pen: { tip: pen.tip, up: pen.up, down: pen.down } });
-    return;
-  }
-  const frame = () => new Promise(requestAnimationFrame), pause = () => new Promise(r => setTimeout(r, 350));
-  const go = async (a, b) => { for (let i = 1; i <= 12; i++) { C.shown = a + (b - a) * i / 12; drawLift(); await frame(); } };
-  await go(C.shown ?? pen.down, pen.up);
-  await pause();
-  await go(pen.up, pen.down);
-  await pause();
-  await go(pen.down, pen.up);
-  C.shown = pen.up;
+  const [low, high] = kind === 'up' ? [percent(pen.down) + GAP, 100] : [0, percent(pen.up) - GAP];
+  pen[kind] = millimetres(clamp(value, low, high));
+  C.active = kind;
+  moveTo(pen[kind]);
 }
 
 export function initPens(on) {
@@ -193,12 +201,8 @@ export function initPens(on) {
   });
   lift.addEventListener('pointermove', event => {
     if (!C.dragging) return;
-    const pen = C.layer.pen, q = new DOMPoint(event.clientX, event.clientY).matrixTransform(lift.getScreenCTM().inverse());
-    const v = Math.round((140 - q.y) / 7.4 * 10) / 10;
-    pen[C.dragging] = C.dragging === 'up' ? clamp(v, pen.down + 1, LIFT_TRAVEL) : clamp(v, 0, pen.up - 1);
-    C.shown = pen[C.dragging];
-    setHeight(C.shown);
-    drawLift();
+    const q = new DOMPoint(event.clientX, event.clientY).matrixTransform(lift.getScreenCTM().inverse());
+    setPercent(C.dragging, percent((140 - q.y) / 7.4));
   });
   lift.addEventListener('pointerup', () => {
     if (C.dragging) { keep(); hooks.changed(); }
@@ -214,8 +218,12 @@ export function initPens(on) {
       drawLift();
       scene();
       hooks.changed();
-    } else if (button.id === 'dip') {
-      test();
+    } else if (button.dataset.pen) {
+      choose(button.dataset.pen);
+    } else if (button.dataset.step && C.active) {
+      setPercent(C.active, percent(C.layer.pen[C.active]) + Number(button.dataset.step));
+      keep();
+      hooks.changed();
     }
   });
   $('#wheel').addEventListener('input', event => {

@@ -52,6 +52,14 @@ def test_ok_after_a_query_does_not_leak_into_the_next_reply():
     board.command("SM,25,1,1")
 
 
+def test_leftover_text_on_the_line_does_not_stop_connecting():
+    board = FakeBoard()
+    board.leftover = b"(S:2853"  # seen on the real plotter
+    link = Ebb(board)
+    assert link.version == (2, 8, 1)
+    assert link.query("QS") == "0,0"
+
+
 def test_error_reply_is_raised_with_the_command():
     board = Ebb(Script(b"!0 Err: <axis1> step rate too high\r\n"))
     with pytest.raises(EbbError, match="SM,1,100,0.*too high"):

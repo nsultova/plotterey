@@ -28,6 +28,7 @@ class FakeBoard:
         self.travels: list[tuple[int, float]] = []  # servo value and mm, for moves with the pen up
         self.garble: str | None = None  # answer the next voltage query with this instead
         self.log: list[str] = []
+        self.leftover = b""  # unfinished text from before, in front of the first command
         self.on_command = None  # called with each command text, before it runs
         self._replies: list[bytes] = []
         self._unplugged = self._no_power = self._button = False
@@ -47,14 +48,15 @@ class FakeBoard:
     # The transport used by Ebb
 
     def write(self, data: bytes) -> None:
-        text = data.decode("ascii").strip()
+        text = (self.leftover + data).decode("ascii").strip()
+        self.leftover = b""
         if self.on_command and not self._unplugged:
             self.on_command(text)
         if self._unplugged:
             raise OSError("unplugged")
         self.log.append(text)
         name, *args = text.split(",")
-        handler = getattr(self, f"_do_{name.lower()}", None)
+        handler = getattr(self, f"_do_{name.lower()}", None) if name else lambda: "OK"
         reply = handler(*(int(a) for a in args)) if handler else f"!8 Err: Unknown command '{name}'"
         self._replies.append((reply or "OK").encode("ascii") + b"\r\n")
         if name in {"QS", "QC", "QB", "ES"}:

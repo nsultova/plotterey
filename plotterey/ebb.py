@@ -25,10 +25,19 @@ class Ebb:
         self.version = self._read_version()
 
     def _read_version(self) -> tuple[int, int, int]:
-        self._send("V")
         reply = ""
-        for _ in range(2):  # an earlier program may have left one line behind
-            reply = self._receive("V")
+        self._send("V")
+        for _ in range(3):  # there may be a line, or an unfinished command, left from before
+            try:
+                reply = self._receive("V")
+            except EbbLost:
+                if reply:
+                    break  # it did say something, just not what an AxiDraw says
+                raise
+            except EbbError as error:  # our V was taken as the end of that command: ask again
+                reply = str(error)
+                self._send("V")
+                continue
             found = re.search(r"EBB.*Firmware Version (\d+)\.(\d+)\.(\d+)", reply)
             if found:
                 return tuple(int(n) for n in found.groups())

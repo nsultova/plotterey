@@ -193,11 +193,19 @@ def test_dry_run_can_be_stopped(bench):
     assert b.board.drawn == []
 
 
-def test_trying_the_pen_touches_once_and_lifts(bench):
+def test_a_pen_left_down_is_lifted_when_nobody_is_watching(bench):
     b = bench().ready()
-    b.controller.test_pen(PEN).result(5)
-    assert len(b.board.drawn) == 1
-    assert b.board.pen_up
+    b.controller.height(5).result(5)
+    b.controller.unwatched().result(5)
+    assert b.controller.state()["height"] == 17
+
+
+def test_a_running_plot_goes_on_when_nobody_is_watching(bench):
+    b = bench(realtime=True).ready()
+    work = b.plot(one_pass(LINE))
+    b.controller.unwatched()
+    work.result(10)
+    assert b.controller.state()["job"]["state"] == "done"
 
 
 def test_the_resting_spot_is_used(bench):
@@ -222,7 +230,7 @@ def test_a_pen_that_would_drag_while_travelling_is_refused(bench):
     b = bench().ready()
     for up, down in [(5, 5), (4, 6), (18, 5), (10, -1)]:
         with pytest.raises(Refused, match="lift"):
-            b.controller.test_pen({"tip": 0.3, "up": up, "down": down})
+            b.controller.plan([{**one_pass(LINE), "pen": {"tip": 0.3, "up": up, "down": down}}])
 
 
 def test_every_home_has_its_own_name(bench):
@@ -278,11 +286,11 @@ def test_dragging_the_arm_never_draws(bench):
     assert min(servo for servo, mm in b.board.travels if mm > 0) == 27831
 
 
-def test_unplugging_during_a_pen_test_asks_to_lift_by_hand(bench):
+def test_unplugging_with_the_pen_set_low_asks_to_lift_by_hand(bench):
     b = bench().ready()
-    b.board.on_command = lambda text: b.board.unplug() if text.startswith("SP,1") and b.board.drawn else None
-    with pytest.raises(Exception):
-        b.controller.test_pen(PEN).result(5)
+    b.controller.height(5).result(5)
+    b.board.unplug()
+    b.controller.tick()
     assert b.controller.state()["lift_by_hand"]
     b.board = FakeBoard()
     b.controller.tick()

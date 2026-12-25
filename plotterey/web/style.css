@@ -683,15 +683,46 @@ footer {
   fill: var(--soft);
 }
 
-#dip {
-  width: 100%;
-  height: 32px;
+.updown {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   border: 1px solid var(--line);
   border-radius: 16px;
+  overflow: hidden;
 }
 
-#dip:hover {
-  border-color: var(--ink);
+.updown button {
+  height: 32px;
+}
+
+.updown [aria-pressed=true] {
+  background: var(--ink);
+  color: var(--panel);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.step output {
+  font-variant-numeric: tabular-nums;
+}
+
+.step button:disabled {
+  opacity: .35;
+}
+
+#penbutton {
+  position: absolute;
+  top: 18px;
+  right: 60px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 #toast {

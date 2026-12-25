@@ -130,8 +130,10 @@ A pen is colour, tip width, lift height, draw height and type (Fineliner, Gel, M
 remembered per type. The window shows them as 0–17 mm (published lift travel), mapped to servo values 9855–27831, the range in
 AxiDraw's own settings for the standard servo. Values outside it are never sent. Starting heights: lift
 10 mm, draw 5 mm, matching AxiDraw's defaults of 60 % and 30 %.
-Dragging *Draw* or *Lift*, or pressing *Test*, moves the real pen in place. Safety: opening the window
-never moves the pen, and dragging lowers it slowly.
+Heights are shown in percent (0 lowest, 100 highest, as in AxiDraw's own software). *Up* and *Down* move the
+real pen there; the arrows then adjust that height in steps of 5 %, dragging in steps of 1 %, and the pen
+follows. Up stays at least 5 % above down. Safety: opening the window never moves the pen, it moves slowly,
+and it is lifted when the window or the last browser tab closes.
 
 ## Jobs
 
