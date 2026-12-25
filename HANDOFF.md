@@ -1,7 +1,7 @@
 # HANDOFF
 
 Session ended: 2026-12-25 00:26
-Branch / HEAD: build-app @ 796c8c4 (this file is committed right after)
+Branch: main (build-app is merged; see `git log` for HEAD)
 
 ## Goal
 Build Plotterey, a local app that shows the table at true scale and plots exactly that on an AxiDraw SE/A3.
