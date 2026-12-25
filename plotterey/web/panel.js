@@ -2,7 +2,7 @@
 
 import { escapeHtml } from './geometry.js';
 import {
-  isPainting, layerById, outOfReach, overTheEdge, scope, selectedLayer, size, state, visibleLayers,
+  isPainting, layerById, outOfReach, overTheEdge, scope, size, state, visibleLayers,
 } from './layers.js';
 import { server } from './link.js';
 import { shortNumber } from './photo.js';
@@ -20,7 +20,6 @@ const BIN = icon('M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10');
 const PLAY = '<path d="M6.500 4l9 6-9 6z" fill="currentColor"/>';
 const HOLD = '<path d="M7 4.500v11M13 4.500v11"/>';
 export const HOME_HINT = 'Slide the arm to the back-left corner, then click Home';
-export const REHOME = 'Release the arm to set Home again?';
 
 export const minutes = t => {
   t = Math.max(0, Math.round(t));
@@ -58,19 +57,19 @@ export function status() {
 
 function row(layer) {
   const chosen = state.selected == layer.id, width = layer.geo.w * layer.at.scale, name = escapeHtml(layer.name);
-  const header = `<div class="lh"><button class="sw" data-pick="${layer.id}" title="Pen" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button><button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
+  const header = `<div class="lh"><button class="sw" data-pick="${layer.id}" aria-label="Pen for ${name}" style="background:${layer.pen.color}"></button><button class="name" data-sel="${layer.id}" title="${name}">${name}</button><button class="ib" data-hide="${layer.id}" aria-label="${layer.hide ? 'Show' : 'Hide'} ${name}">${eye(layer.hide)}</button></div>`;
   if (!chosen) return `<div class="layer ${layer.hide ? 'off' : ''}">${header}</div>`;
   const fill = layer.geo.shapes.length
     ? `<button data-fill="" aria-pressed="${!layer.fill}">Hollow</button><button data-fill="1" aria-pressed="${layer.fill}">Filled</button>` : '';
-  const remove = layer.sign ? '' : `<button class="ib" data-del title="Delete" aria-label="Delete layer" style="margin-left:0">${BIN}</button>`;
+  const remove = layer.sign ? '' : `<button class="ib" data-del aria-label="Delete layer" style="margin-left:0">${BIN}</button>`;
   return `<div class="layer ${layer.hide ? 'off' : ''}">${header}<div class="ctl">`
     + `<label title="Width">${icon('M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3')}<input type="range" data-w min="5" max="${Math.ceil(Math.max(size()[0], width))}" value="${width}" aria-label="Width"><input class="num" type="number" data-w min="1" step="1" value="${Math.round(width)}" aria-label="Width in mm">mm</label>`
     + `<label title="Tilt">${icon('M3 16h14M3 16L14 5M11 16a8 8 0 0 0-2.300-5.700')}<input type="range" data-r min="-180" max="180" value="${layer.at.angle}" aria-label="Tilt"><input class="num" type="number" data-r value="${Math.round(layer.at.angle)}" aria-label="Tilt in degrees">°</label>`
-    + `<div class="fill">${fill}<button class="ib" data-copy title="Copy" aria-label="Copy layer" style="margin-left:auto">${COPY}</button>${remove}</div></div></div>`;
+    + `<div class="fill">${fill}<button class="ib" data-copy aria-label="Copy layer" style="margin-left:auto">${COPY}</button>${remove}</div></div></div>`;
 }
 
 function photoRow(p) {
-  return `<div class="layer ${p.hide ? 'off' : ''}"><div class="lh" style="grid-template-columns:20px 1fr 30px 36px"><span class="sw" style="background:url(${escapeHtml(p.url)}) center/cover"></span><button class="name" id="photo" title="Adjust size and corners">${escapeHtml(p.name)}</button><button class="ib" id="phdel" style="width:30px" title="Remove photo" aria-label="Remove photo">${BIN}</button><button class="ib" id="pheye" aria-label="${p.hide ? 'Show' : 'Hide'} photo">${eye(p.hide)}</button></div></div>`;
+  return `<div class="layer ${p.hide ? 'off' : ''}"><div class="lh" style="grid-template-columns:20px 1fr 30px 36px"><span class="sw" style="background:url(${escapeHtml(p.url)}) center/cover"></span><button class="name" id="photo" title="Adjust size and corners">${escapeHtml(p.name)}</button><button class="ib" id="phdel" style="width:30px" aria-label="Remove photo">${BIN}</button><button class="ib" id="pheye" aria-label="${p.hide ? 'Show' : 'Hide'} photo">${eye(p.hide)}</button></div></div>`;
 }
 
 export function panel() {
@@ -82,9 +81,6 @@ export function panel() {
     e.setAttribute('aria-pressed', e.dataset.o === state.orientation);
     e.style.display = isPainting() ? 'none' : '';
   });
-  const penLayer = selectedLayer() || scope()[0] || state.layers.at(-1);
-  $('#penbutton').hidden = !penLayer;
-  if (penLayer) $('#penbutton').dataset.pick = penLayer.id;
   $('#eye').setAttribute('aria-pressed', state.showPlotter);
   $('#dim').textContent = `${shortNumber(w / 10)} × ${shortNumber(h / 10)} cm`;
   const p = isPainting() && state.painting?.url ? state.painting : null;
@@ -116,7 +112,7 @@ function jobPen(job) {
   const ids = run?.groups?.[job.pass] || [], layer = ids.map(layerById).find(Boolean);
   const color = pass?.color || job.color || 'var(--soft)', name = escapeHtml(pass?.name || job.name || '');
   const swatch = layer
-    ? `<button class="sw" data-pick="${layer.id}" title="Pen" aria-label="Adjust this pen" style="background:${color}"></button>`
+    ? `<button class="sw" data-pick="${layer.id}" aria-label="Adjust this pen" style="background:${color}"></button>`
     : `<span class="sw" style="background:${color}"></span>`;
   return `${swatch}<span id="say">${name}</span>`;
 }
@@ -145,9 +141,6 @@ export function bar() {
   if (state.step) {
     set('', 'Cancel', false, true, '', 'cancel');
     say(state.step === 1 ? 'Hover over the corner' : 'Hover over the edge');
-  } else if (state.rehome) {
-    set('Cancel', 'Release', true, true, 'rehome', 'release');
-    say(REHOME);
   } else if (run?.mode === 'preview') {
     set('Dry run', 'Done', !reason, true, 'dry', 'done');
     alt.title = reason || 'The real pen travels around the drawing without touching it';

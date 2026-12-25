@@ -26,7 +26,6 @@ export const state = {
   offer: false, // Plot was pressed for a painting that is not aligned
   alignedHome: null, // the server's name for the Home the alignment was made on
   savedAlignment: undefined, // from the saved work, until the server says which Home holds
-  rehome: false, // asking before Set Home again
   jobInfo: null, // { id, groups, pens, alignment } of the plot this tab started
 };
 

@@ -24,6 +24,8 @@ The owner first wants to try Up/Down in the Pen window (no Home needed, no sidew
 - All rulings, with reasons: `.superpowers/sdd/2026-12-24-plotterey/progress.md` (git-ignored; keep until stage 7, then report the rulings and deferred minors to the owner and delete the folder).
 
 ## Landmines
+- The owner hears occasional odd sounds on the real plotter (2026-12-25), source unknown. Suspect: the lift held at 100 %, where connecting puts it. Find out before more hardware stages.
+- Keep the approved interface as it is; add, don't rearrange. No tooltips or labels for what is self-explanatory.
 - Starting without `--simulate` connects by itself, lifts the pen to 17 mm and frees the arm (`controller.py`, `_connect`). Not before stage 2.
 - The simulated board is kinder than the real one: it counts queued steps at once, ignores servo rate and the 60 s servo power-off.
 - Check on hardware: 5 ms slices do not stutter; `SP,1` moves the pen after `SC,4` changes; the 17 mm lift does not strain; the pen stays up after 60 s rest.

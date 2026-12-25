@@ -194,6 +194,17 @@ class Controller:
         machine = self._free_machine()
         return self._occupy(lambda: machine.set_height(mm))
 
+    def test_pen(self, pen: dict) -> Future:
+        """Touch the surface once, right where the pen is."""
+        machine, pen = self._free_machine(), _pen(pen)
+
+        def dip():
+            machine.lift(pen)
+            machine.lower(pen)
+            machine.lift(pen)
+
+        return self._occupy(dip)
+
     def unwatched(self) -> Future | None:
         """The last tab is gone. A pen set low by eye must not stay on the work."""
         machine = self._machine

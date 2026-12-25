@@ -182,7 +182,6 @@ export function scene() {
   const plotter = state.showPlotter ? machineDrawing({
     head: preview ? state.ghost : head, ghost: preview, down, color: current?.color, unit: U, grab: canGrab(),
     home: server.connected && !server.busy && !state.step && (needsHome() || canGrab()), needed: needsHome() && !state.step,
-    rehome: canGrab() && !state.step && !state.rehome,
   }) : '';
   const dot = run && !state.showPlotter && (preview || run.mode === 'plot') ? fromWorld(preview ? state.ghost : head, place) : null;
   const corner = cornerToWorld([0, 0], place);

@@ -193,6 +193,13 @@ def test_dry_run_can_be_stopped(bench):
     assert b.board.drawn == []
 
 
+def test_trying_the_pen_touches_once_and_lifts(bench):
+    b = bench().ready()
+    b.controller.test_pen(PEN).result(5)
+    assert len(b.board.drawn) == 1
+    assert b.board.pen_up
+
+
 def test_a_pen_left_down_is_lifted_when_nobody_is_watching(bench):
     b = bench().ready()
     b.controller.height(5).result(5)

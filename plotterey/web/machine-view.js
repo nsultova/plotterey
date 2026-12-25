@@ -17,9 +17,8 @@ const screws = (...points) => points.map(([a, b]) => `<circle cx="${a}" cy="${b}
  * head: where the pen is (machine mm). ghost: drawn faded, for the preview.
  * down/color: the pen touches the paper in this colour. unit: mm per screen pixel.
  * grab: the pen can be dragged. home: Home is clickable; needed: Home must be set.
- * rehome: offer the small "Set Home again" under Home.
  */
-export function machineDrawing({ head: [x, y], ghost, down, color, unit, grab, home, needed, rehome }) {
+export function machineDrawing({ head: [x, y], ghost, down, color, unit, grab, home, needed }) {
   const grip = Math.max(50, 38 * unit);
   const label = Math.min(20, Math.max(12, 11 * unit));
   const ring = needed
@@ -29,7 +28,6 @@ export function machineDrawing({ head: [x, y], ghost, down, color, unit, grab, h
  ${M.feet.map(([a, w]) => rect(a, M.foot[0], w, M.foot[1] - M.foot[0], 8.5, 'body2') + screws([a + w / 2, M.foot[1] - 14])).join('')}
  ${rect(M.base[0], M.back, M.base[1] - M.base[0], M.front - M.back, 2, 'body')}${edge('M-60-100H476M-60-86H476M-60-66H476')}
  <g id="home" pointer-events="${home ? 'all' : 'none'}"><title>${needed ? 'Set Home' : 'Send the pen home'}</title>${rect(M.left, -124, M.box, 66, 3, 'body2')}${screws([-122, -66], [-71, -66], [-122, -116], [-71, -116])}<text x="${M.left + M.box / 2}" y="${-91 + 4 * unit}" text-anchor="middle" font-size="${label}" fill="#efe8dc">Home</text>${ring}</g>
- ${rehome ? `<text id="rehome" x="${M.left + M.box / 2}" y="${-58 + 16 * unit}" text-anchor="middle" font-size="${11.5 * unit}" fill="var(--soft)" pointer-events="all" style="cursor:pointer">Set Home again</text>` : ''}
  ${rect(M.right - M.cap, -112, M.cap, 52, 3, 'body2')}
  <g transform="translate(${x},0)"><g transform="translate(0,${y})">${rect(-M.arm / 2, M.armY[0], M.arm, M.armY[1] - M.armY[0], 1.5, 'arm')}<path d="M-9 ${M.armY[0]}V${M.armY[1]}M9 ${M.armY[0]}V${M.armY[1]}" stroke="var(--arm2)" stroke-width="1"/></g>
  ${rect(-M.carriage / 2, M.carriageY[0] + 8, M.carriage, M.carriageY[1] - M.carriageY[0] - 8, 5, 'body')}${rect(-34, M.carriageY[0], 68, M.carriageY[1] - M.carriageY[0] - 12, 3, 'body2')}${screws([-41, -126], [41, -126], [-41, -33], [41, -33])}

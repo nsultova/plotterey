@@ -9,7 +9,7 @@ import {
 } from './geometry.js';
 import {
   addSignature, addSvg, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
-  isPainting, layerById, newCanvas, placement, remember, restore, saveable, scope, selectedLayer, state,
+  isPainting, layerById, newCanvas, newPen, placement, remember, restore, saveable, scope, selectedLayer, state,
   strokes, tableFootprint, toMachine, undo,
 } from './layers.js';
 import {
@@ -18,7 +18,7 @@ import {
 import {
   CHEVRONS, activeJob, bar, cannotMove, hideToast, icon, minutes, panel, status, time, toast,
 } from './panel.js';
-import { closePen, heightUnderWay, initPens, onServerState, openPen, setHeight } from './pens.js';
+import { closePen, heightUnderWay, initPens, onServerState, openPen, setHeight, toggleSetup } from './pens.js';
 import { addPhoto, initPhoto, openPaintingDialog } from './photo.js';
 import {
   canGrab, forgetCachePath, headPosition, positionAt, preparePlan, scene,
@@ -247,7 +247,6 @@ function followJob() {
       state.run = { mode: 'plot', plan: null, groups: null, time: job.t, started: true };
       state.step = 0;
       state.offer = false;
-      state.rehome = false;
       closePen(false);
       fetchJobPlan();
       if (state.jobInfo?.id !== job.id) findJobInfo(job.id);
@@ -411,9 +410,9 @@ function pads() {
     const [x, y] = d.split(',').map(Number);
     return `<button data-j="${d}" style="left:${x * 46}px;top:${y * 46}px" aria-label="Nudge">${icon(CHEVRONS[d])}</button>`;
   }).join('')
-    + `<button class="hover" id="raise" style="top:-30px" title="Raise the pen" aria-label="Raise the pen">${icon('M10 15V5M6 9l4-4 4 4')}</button>`
+    + `<button class="hover" id="raise" style="top:-30px" aria-label="Raise the pen">${icon('M10 15V5M6 9l4-4 4 4')}</button>`
     + '<output id="hoverheight"></output>'
-    + `<button class="hover" id="lower" style="top:30px" title="Lower the pen" aria-label="Lower the pen">${icon('M10 5v10M6 11l4 4 4-4')}</button>`
+    + `<button class="hover" id="lower" style="top:30px" aria-label="Lower the pen">${icon('M10 5v10M6 11l4 4 4-4')}</button>`
     + `<button class="yes" id="yes" style="left:88px;top:56px" aria-label="The pen is over the ${state.step === 1 ? 'corner' : 'edge'}">${icon('M4 10.500l4 4 8-9')}</button>`;
   showHoverHeight();
 }
@@ -462,7 +461,6 @@ function onState() {
     scheduleSave();
     panel();
   }
-  if (state.rehome && !canGrab()) state.rehome = false;
   if (state.moving && server.position && state.target && distance(server.position, state.target) < 0.05) {
     state.moving = false;
   }
@@ -487,7 +485,7 @@ function onState() {
   const job = server.job;
   const key = JSON.stringify([
     server.online, server.connected, server.homed, server.busy, server.problem, job?.state, job?.pass, job?.error,
-    job?.needs_placement, server.lift_by_hand, state.run?.mode, state.moving, state.step, state.rehome, server.home,
+    job?.needs_placement, server.lift_by_hand, state.run?.mode, state.moving, state.step, server.home,
   ]);
   if (key !== barKey) {
     barKey = key;
@@ -551,11 +549,7 @@ function act(action) {
     case 'cancel': return cancelAlign();
     case 'pause': return send('pause');
     case 'resume': return resume();
-    case 'rehome':
-      state.rehome = false;
-      return bar();
     case 'release':
-      state.rehome = false;
       whenFree(() => send('release'));
       return draw();
     case 'align': return startAlign();
@@ -572,10 +566,6 @@ function onClick(event) {
   if (target.closest('#ring')) return startAlign();
   if (target.closest('#hint')) return $('#file').click();
   if (target.closest('#home')) return clickHome();
-  if (target.closest('#rehome')) {
-    if (canGrab() && !state.step) state.rehome = true;
-    return draw();
-  }
   const button = target.closest('button');
   if (!button || button.closest('#dlg') || button.closest('#wheel')) return;
   const data = button.dataset;
@@ -615,6 +605,13 @@ function onClick(event) {
       if (state.run?.mode === 'dry') return;
       state.showPlotter = !state.showPlotter;
       break;
+    case 'setupbutton': {
+      const layer = selectedLayer() || scope()[0] || state.layers.at(-1);
+      return toggleSetup(layer ? layer.pen : setupPen);
+    }
+    case 'free':
+      closePen();
+      return act('release');
     case 'theme': {
       const root = document.documentElement;
       root.dataset.theme = root.dataset.theme === 'dark' ? 'sand' : 'dark';
@@ -682,7 +679,7 @@ function onInput(event) {
 function onKey(event) {
   if (event.key === 'Escape') {
     closePen();
-    if (state.offer || state.rehome) { state.offer = state.rehome = false; bar(); }
+    if (state.offer) { state.offer = false; bar(); }
   }
   if ($('#dlg').open || event.target.matches?.('input')) return;
   const arrow = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
@@ -799,13 +796,15 @@ function initTable() {
   });
 }
 
+const setupPen = newPen('#7a1420'); // what the panel adjusts while there is nothing to draw
+
 function init() {
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', event => {
     if (event.target.matches?.('.ctl input')) remember();
-    if (!event.target.closest('#wheel,[data-pick]')) closePen();
+    if (!event.target.closest('#wheel,#setup,#setupbutton,[data-pick]')) closePen();
   });
   $('#file').addEventListener('change', event => {
     const files = [...event.target.files];

@@ -73,6 +73,7 @@ def _commands(controller: Controller) -> dict:
         "release": lambda m: controller.release(),
         "move": lambda m: controller.move(float(m["x"]), float(m["y"]), m.get("hover") is True),
         "height": lambda m: controller.height(float(m["mm"])),
+        "test_pen": lambda m: controller.test_pen(m["pen"]),
         "park": lambda m: controller.park(float(m["x"]), float(m["y"])),
         "plot": lambda m: controller.plot(int(m["id"]), m.get("placement")),
         "dry_run": lambda m: controller.dry_run(m["outlines"]),

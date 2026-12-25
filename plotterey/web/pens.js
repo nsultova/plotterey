@@ -1,5 +1,5 @@
-// The pen window: colour, tip width, and how high the pen is when up and when down.
-// Opening it never moves the pen. Up, Down, the arrows and dragging move the real pen, slowly.
+// The pen window (colour, tip width, heights, a test touch) and the small Up/Down panel.
+// Opening either never moves the pen. What the owner does in them moves the real pen, slowly.
 
 import { clamp, radians } from './geometry.js';
 import { PRESETS, layerById, remember, state } from './layers.js';
@@ -13,7 +13,7 @@ const GAP = 5; // %; up is at least this much above down
 const percent = mm => Math.round(mm / LIFT_TRAVEL * 100);
 const millimetres = value => Math.round(value * LIFT_TRAVEL) / 100;
 
-const C = { layer: null, h: 0, s: 0, v: 1, shown: null, active: null, dragging: null, moved: false };
+const C = { layer: null, h: 0, s: 0, v: 1, shown: null, dragging: null, moved: false };
 let hooks = { changed() {}, kept() {} };
 
 function hsv(hex) {
@@ -57,7 +57,7 @@ function sendHeight() {
   sent = wanted;
   sentAt = performance.now();
   wanted = null;
-  if (penWindowOpen()) C.moved = true;
+  if (penWindowOpen() || setupOpen()) C.moved = true;
   send('height', { mm: sent });
 }
 
@@ -71,18 +71,19 @@ export function onServerState() {
   if (sent !== null && !server.busy && server.height === sent) sent = null;
   sendHeight();
   if (penWindowOpen() && !C.dragging) drawLift();
+  if (setupOpen()) drawSetup();
 }
 
 export const penWindowOpen = () => !$('#wheel').hidden;
-/** Close the pen window. If the pen was moved from it, it goes up again, unless lift is false. */
+/** Close both. If the pen was moved from one of them, it goes back to its Up height, unless lift is false. */
 export function closePen(lift = true) {
-  const wheel = $('#wheel');
-  if (wheel.hidden) return;
-  wheel.hidden = true;
+  if (!penWindowOpen() && !setupOpen()) return;
+  const pen = setupOpen() ? setup.pen : C.layer.pen;
+  $('#wheel').hidden = $('#setup').hidden = true;
+  $('#setupbutton').setAttribute('aria-expanded', false);
   wanted = null;
-  if (C.moved && lift) setHeight(LIFT_TRAVEL);
+  if (C.moved && lift) setHeight(pen.up);
   C.moved = false;
-  C.active = null;
 }
 
 function paint(withText = true) {
@@ -113,18 +114,14 @@ function drawLift() {
   const pen = C.layer.pen, y = heightY(shownHeight(pen));
   const handle = (kind, v, label) => `<g class="g" data-g="${kind}"><rect x="0" y="${heightY(v) - 11}" width="170" height="22" fill="transparent"/><path d="M4 ${heightY(v)}H98" stroke="var(--${kind === 'up' ? 'soft' : 'accent'})" stroke-width="1.3" ${kind === 'up' ? 'stroke-dasharray="3 3"' : ''}/><circle cx="98" cy="${heightY(v)}" r="5.500" fill="var(--panel)" stroke="var(--${kind === 'up' ? 'soft' : 'accent'})" stroke-width="2"/><text x="109" y="${heightY(v) + 4}">${label}</text></g>`;
   const width = clamp(pen.tip * 2.2, 1.5, 10);
-  $('#lift').innerHTML = `<path d="M0 150H184" stroke="var(--ink)" stroke-width="1.5"/><g transform="translate(46,${y})"><path d="M${-width / 2} 0H${width / 2}L8 -20H-8Z" fill="${pen.color}"/><path d="M-8-20H8V-200H-8Z" fill="var(--line)"/></g>${handle('up', pen.up, `Up ${percent(pen.up)} %`)}${handle('down', pen.down, `Down ${percent(pen.down)} %`)}`;
-  $$('[data-pen]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pen === C.active));
-  $$('[data-step]').forEach(b => { b.disabled = !C.active; });
-  $('#percent').textContent = C.active ? `${percent(pen[C.active])} %` : '';
+  $('#lift').innerHTML = `<path d="M0 150H184" stroke="var(--ink)" stroke-width="1.5"/><g transform="translate(46,${y})"><path d="M${-width / 2} 0H${width / 2}L8 -20H-8Z" fill="${pen.color}"/><path d="M-8-20H8V-200H-8Z" fill="var(--line)"/></g>${handle('up', pen.up, `Lift ${percent(pen.up)}%`)}${handle('down', pen.down, `Draw ${percent(pen.down)}%`)}`;
   $('#pre').innerHTML = Object.keys(PRESETS).map(k => `<button type="button" data-pre="${k}" aria-pressed="${pen.kind === k}">${k}</button>`).join('');
   $('#tip').value = pen.tip;
   $('#tipo').textContent = pen.tip.toFixed(1) + ' mm';
 }
 
 /** Heights and tip are remembered per type of pen. */
-function keep() {
-  const pen = C.layer.pen;
+function keep(pen = C.layer.pen) {
   Object.assign(PRESETS[pen.kind], { tip: pen.tip, up: pen.up, down: pen.down });
   hooks.kept();
 }
@@ -133,38 +130,73 @@ function keep() {
 export function openPen(button) {
   const wheel = $('#wheel'), layer = layerById(button.dataset.pick);
   if (!layer) return;
+  if (setupOpen()) closePen();
   if (!wheel.hidden && C.layer === layer) { closePen(); return; }
   remember();
   C.layer = layer;
-  C.shown = C.active = null;
+  C.shown = null;
   Object.assign(C, hsv(layer.pen.color.slice(1)));
   wheel.hidden = false;
   paint(); // first, so that its size is known
-  const r = button.getBoundingClientRect(), above = button.closest('main');
-  wheel.style.left = (above ? r.right - wheel.offsetWidth : 272) + 'px';
-  wheel.style.top = clamp(above ? r.bottom + 8 : r.top - 60, 10, Math.max(10, innerHeight - wheel.offsetHeight - 10)) + 'px';
+  const r = button.getBoundingClientRect();
+  wheel.style.left = '272px';
+  wheel.style.top = clamp(r.top - 60, 10, Math.max(10, innerHeight - wheel.offsetHeight - 10)) + 'px';
 }
 
-/** Bring the real pen to a height, or only the drawn one when there is none to move. */
-function moveTo(mm) {
-  C.shown = mm;
-  setHeight(mm);
-  drawLift();
-}
-
-/** Up or Down: the pen goes there, and from then on the arrows adjust that height. */
-function choose(kind) {
-  C.active = kind;
-  moveTo(C.layer.pen[kind]);
+/** Lower and lift once, right where the pen is. */
+async function test() {
+  const pen = C.layer.pen;
+  if (penMayMove()) {
+    C.moved = true;
+    send('test_pen', { pen: { tip: pen.tip, up: pen.up, down: pen.down } });
+    return;
+  }
+  const frame = () => new Promise(requestAnimationFrame), pause = () => new Promise(r => setTimeout(r, 350));
+  const go = async (a, b) => { for (let i = 1; i <= 12; i++) { C.shown = a + (b - a) * i / 12; drawLift(); await frame(); } };
+  await go(C.shown ?? pen.down, pen.up);
+  await pause();
+  await go(pen.up, pen.down);
+  await pause();
+  await go(pen.down, pen.up);
+  C.shown = pen.up;
 }
 
 /** Set a height in percent. Up always stays above down. */
-function setPercent(kind, value) {
-  const pen = C.layer.pen;
+function setPercent(pen, kind, value) {
   const [low, high] = kind === 'up' ? [percent(pen.down) + GAP, 100] : [0, percent(pen.up) - GAP];
   pen[kind] = millimetres(clamp(value, low, high));
-  C.active = kind;
-  moveTo(pen[kind]);
+}
+
+// The small panel beside the plotter icon: Up, Down, and how high each is.
+
+const setup = { pen: null, kind: null };
+
+export const setupOpen = () => !$('#setup').hidden;
+
+function drawSetup() {
+  $$('[data-pen]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pen === setup.kind));
+  $$('[data-step], #height').forEach(e => { e.disabled = !setup.kind; });
+  const value = percent(setup.kind ? setup.pen[setup.kind] : server.height ?? setup.pen.up);
+  $('#height').value = value;
+  $('#percent').textContent = `${value} %`;
+  $('#free').disabled = !(server.homed && penMayMove());
+}
+
+export function toggleSetup(pen) {
+  if (setupOpen()) return closePen();
+  closePen();
+  Object.assign(setup, { pen, kind: null });
+  $('#setup').hidden = false;
+  $('#setupbutton').setAttribute('aria-expanded', true);
+  drawSetup();
+}
+
+function adjust(value) {
+  setPercent(setup.pen, setup.kind, value);
+  setHeight(setup.pen[setup.kind]);
+  keep(setup.pen);
+  hooks.changed();
+  drawSetup();
 }
 
 export function initPens(on) {
@@ -202,7 +234,11 @@ export function initPens(on) {
   lift.addEventListener('pointermove', event => {
     if (!C.dragging) return;
     const q = new DOMPoint(event.clientX, event.clientY).matrixTransform(lift.getScreenCTM().inverse());
-    setPercent(C.dragging, percent((140 - q.y) / 7.4));
+    const pen = C.layer.pen;
+    setPercent(pen, C.dragging, percent((140 - q.y) / 7.4));
+    C.shown = pen[C.dragging];
+    setHeight(C.shown);
+    drawLift();
   });
   lift.addEventListener('pointerup', () => {
     if (C.dragging) { keep(); hooks.changed(); }
@@ -218,14 +254,21 @@ export function initPens(on) {
       drawLift();
       scene();
       hooks.changed();
-    } else if (button.dataset.pen) {
-      choose(button.dataset.pen);
-    } else if (button.dataset.step && C.active) {
-      setPercent(C.active, percent(C.layer.pen[C.active]) + Number(button.dataset.step));
-      keep();
-      hooks.changed();
+    } else if (button.id === 'dip') {
+      test();
     }
   });
+  $('#setup').addEventListener('click', event => {
+    const { pen, step } = event.target.closest('button')?.dataset || {};
+    if (pen) {
+      setup.kind = pen;
+      setHeight(setup.pen[pen]);
+      drawSetup();
+    } else if (step && setup.kind) {
+      adjust(percent(setup.pen[setup.kind]) + Number(step));
+    }
+  });
+  $('#height').addEventListener('input', event => adjust(Number(event.target.value)));
   $('#wheel').addEventListener('input', event => {
     const t = event.target;
     if (t.id === 'val') { C.v = t.value / 100; paint(); }

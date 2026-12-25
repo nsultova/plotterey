@@ -40,7 +40,6 @@ CHROMIUM = shutil.which("chromium") or shutil.which("chromium-browser") or shuti
 TOKEN = "smoke-test"
 WIDTH, HEIGHT = 1265, 655
 SHOTS = Path(os.environ.get("PLOTTEREY_SHOTS") or tempfile.gettempdir())
-REHOME = "Release the arm to set Home again?"
 HOME_HINT = "Slide the arm to the back-left corner, then click Home"
 SIGNATURE = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">'
@@ -368,6 +367,10 @@ async def looks(site, page, folder):
     await page.wait("!document.querySelector('#wheel').hidden", what="the pen window")
     await asyncio.sleep(0.4)
     assert len(pen_commands()) == before, "opening the pen window moved the pen"
+    clipped = await page.js("[...document.querySelectorAll('#lift text')].filter(t => { const b = t.getBBox(); return b.x + b.width > 184 }).length")
+    assert not clipped, "a pen height is cut off"
+    box = await page.js("(() => { const r = document.querySelector('#wheel').getBoundingClientRect(); return [r.top, innerHeight - r.bottom] })()")
+    assert min(box) >= 0, f"the pen window is cut off: {box}"
     await page.screenshot(SHOTS / "plotterey-sand-pen.png")
     await page.js("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
     await page.click("#theme")
@@ -386,6 +389,10 @@ async def looks(site, page, folder):
             await asyncio.sleep(0.05)
         raise AssertionError(f"{what}: the pen is not at {share} %: {pen_commands()[-6:]}")
 
+    await page.escape()
+    await page.click("#setupbutton")
+    await asyncio.sleep(0.3)
+    assert len(pen_commands()) == before, "opening the panel moved the pen"
     assert await page.js("document.querySelector('[data-step]').disabled"), "the arrows work before Up or Down is chosen"
     await page.click("[data-pen=down]")
     await reaches(30, "Down")
@@ -400,20 +407,18 @@ async def looks(site, page, folder):
     await page.click("[data-pen=down]")
     await reaches(40, "Down remembers")
     assert not await page.overflow(), f"pen: {await page.overflow()}"
-    box = await page.js("(() => { const r = document.querySelector('#wheel').getBoundingClientRect(); return [r.top, innerHeight - r.bottom] })()")
-    assert min(box) >= 0, f"the pen window is cut off: {box}"
-    clipped = await page.js("[...document.querySelectorAll('#lift text')].filter(t => { const b = t.getBBox(); return b.x + b.width > 184 }).length")
-    assert not clipped, "a pen height is cut off"
+    box = await page.js("(() => { const r = document.querySelector('#setup').getBoundingClientRect(); return [r.top, innerHeight - r.bottom, innerWidth - r.right] })()")
+    assert min(box) >= 0, f"the panel is cut off: {box}"
     await page.screenshot(SHOTS / "plotterey-sand-pendown.png")
     await asyncio.sleep(0.6)
     after_test = len(site.board.log)
     await page.escape()
     for _ in range(60):
-        if f"SC,4,{servo_value(17)}" in site.board.log[after_test:]:
+        if f"SC,4,{servo_value(10.2)}" in site.board.log[after_test:]:
             break
         await asyncio.sleep(0.05)
     else:
-        raise AssertionError("the pen was not lifted again when the pen window closed")
+        raise AssertionError("the pen did not go up again when the panel closed")
     await page.files([SAMPLES / "shapes.svg", SAMPLES / "two-pens.svg"])
     await page.wait("document.querySelectorAll('#layers .layer').length === 4", what="four layers")
     toast = await page.js("document.querySelector('#toast').innerText")
@@ -432,11 +437,7 @@ async def looks(site, page, folder):
     await page.click("#theme")  # back to sand
     await page.click("#home")
     await page.wait("!!document.querySelector('#est')")
-    await page.click("#rehome")
-    await page.wait(f"document.querySelector('#say')?.innerText === {json.dumps(REHOME)}")
-    await page.screenshot(shots / "plotterey-sand-rehome.png")
-    assert not await page.overflow(), f"set Home again: {await page.overflow()}"
-    await page.click("#alt")  # Cancel
+    assert not await page.js("document.querySelector('#gT').textContent.includes('again')")
     await page.wait("document.querySelector('#alt').innerText === 'Preview'")
     assert site.board.motors_on, "cancelled, yet the arm was released"
     await page.click("#alt")
@@ -462,8 +463,7 @@ async def looks(site, page, folder):
     # The cable is pulled while the pen is set down by eye, with no plot running.
     seen = []
     site.board.on_command = lambda text: (seen.append(text), any(t.startswith("SC,4,") and t != f"SC,4,{servo_value(17)}" for t in seen[:-1]) and site.board.unplug())
-    await page.click("#sigslot .sw")
-    await page.wait("!document.querySelector('#wheel').hidden")
+    await page.click("#setupbutton")
     await page.click("[data-pen=down]")
     await page.wait("!document.querySelector('#lifthand').hidden", what="'Lift the pen by hand' outside a plot")
     await page.click("#lifted")
@@ -540,11 +540,8 @@ async def saved(site, page, folder):
                     what="the page back, Home still set")
     await asyncio.sleep(0.3)
     assert not await page.js("!!document.querySelector('#ring')"), "the alignment was lost on reload"
-    await page.click("#rehome")
-    await page.wait(f"document.querySelector('#say')?.innerText === {json.dumps(REHOME)}", what="Set Home again, asked first")
-    await page.screenshot(SHOTS / "plotterey-dark-rehome.png")
-    assert not await page.overflow(), f"set Home again: {await page.overflow()}"
-    await page.click("#go")  # Release
+    await page.click("#setupbutton")
+    await page.click("#free")
     await page.wait(f"document.querySelector('#say')?.innerText === {json.dumps(HOME_HINT)}", what="the Home step again")
     assert not site.board.motors_on, "the arm was not released"
     await page.click("#home")
@@ -676,8 +673,8 @@ async def realign(site, page, folder):
     await asyncio.sleep(0.4)
     await page.click("#go")
     await page.wait("document.querySelector('#say')?.innerText === 'Paused'", what="paused")
-    await page.click("#rehome")
-    await page.click("#go")  # Release
+    await page.click("#setupbutton")
+    await page.click("#free")
     await page.wait(f"document.querySelector('#say').innerText === {json.dumps(HOME_HINT)}", what="the Home step")
     site.board.where = (0, 0)
     await page.click("#home")
