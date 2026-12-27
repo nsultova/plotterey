@@ -116,6 +116,9 @@ def test_the_signature_is_optional(site):
     (site.folder / "personal/signature").mkdir(parents=True)
     (site.folder / "personal/signature/signature.svg").write_text("<svg/>")
     assert site().get("/api/signature").text == "<svg/>"
+    assert site().get("/api/signature/border").status_code == 404
+    (site.folder / "personal/signature/signature-border.svg").write_text("<svg><g/></svg>")
+    assert site().get("/api/signature/border").text == "<svg><g/></svg>"
 
 
 def test_two_tabs_see_the_same_plot_and_only_one_runs(site):

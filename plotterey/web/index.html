@@ -36,6 +36,7 @@
   <li>Click <b>Up</b>. The tip must be clear of the paper. If lines come out faint, set <b>Down</b> a little lower.</li>
   <li>Drop in an SVG, then <b>Preview</b> and <b>Plot</b>.</li>
  </ol>
+ <p><b>Painting:</b> click the ringed dot at its corner. Move the pen with the arrows until it hovers over the real corner, then click ✓. Do the same at the back edge.</p>
  <p>Click a layer to plot only that one. <svg class="i" viewBox="0 0 20 20" role="img" aria-label="A pen"><path d="M12.500 4l3.500 3.500L8 15.500l-4.500 1 1-4.500z"/></svg> is still to plot, ✓ is plotted.</p>
  <p>In trouble? <b>Pause</b>, or press the button on the plotter.</p>
 </div>
@@ -43,6 +44,7 @@
  <button class="ib" id="helpbutton" popovertarget="help" aria-label="Help"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M7.900 8a2.100 2.100 0 1 1 3.200 1.800c-.7.4-1.100.8-1.100 1.600M10 13.600v.1"/></svg></button>
  <button class="ib" id="setupbutton" aria-label="Pen up and down" aria-expanded="false"><svg class="i" viewBox="0 0 20 20"><path d="M6 2.500h5v8L8.500 15.500 6 10.500zM6 10.500h5M16 17V8M13.500 10.500L16 8l2.500 2.500"/></svg></button>
  <button class="ib" id="eye" aria-label="Show the plotter"><svg class="i" viewBox="0 0 20 20"><path d="M2 5h16M7 2.5v11M5 13.500h4M7 13.500v3"/></svg></button>
+ <div id="zoom"><button class="ib" id="zoomout" aria-label="Zoom out"><svg class="i" viewBox="0 0 20 20"><path d="M5 10h10"/></svg></button><button class="ib" id="zoomin" aria-label="Zoom in"><svg class="i" viewBox="0 0 20 20"><path d="M10 5v10M5 10h10"/></svg></button></div>
  <div id="pad"></div><div id="status" aria-live="polite"></div><div id="toast" role="status" hidden></div></main>
 <footer><div id="pens"></div><button id="alt">Preview</button><button id="go">Plot</button></footer>
 <dialog id="dlg"><form method="dialog"><div id="ph"><canvas id="pc"></canvas><svg id="ps"></svg></div><div class="sz"><h2 id="dt"></h2>

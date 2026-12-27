@@ -4,7 +4,7 @@ import {
   REACH, canvasTransform, clamp, cornerToWorld, distance, escapeHtml, fromWorld, machineToCanvasTransform, pathText, toWorld,
 } from './geometry.js';
 import {
-  isPainting, localStrokes, outOfReach, placement, size, state, tableFootprint, useOf, visibleLayers,
+  isPainting, localStrokes, outOfReach, placement, selectedLayer, size, state, tableFootprint, useOf, visibleLayers,
 } from './layers.js';
 import { server } from './link.js';
 import { machineDrawing } from './machine-view.js';
@@ -14,6 +14,34 @@ const $ = selector => document.querySelector(selector);
 
 /** mm per screen pixel, set by each `scene()`. */
 export let unit = 1;
+
+// Zoom. At 1 everything fits; closer than that, the table can be dragged.
+const ZOOM = [0.8, 3];
+const PAD_ROOM = 125; // screen pixels the alignment buttons need around the pen
+const view = { zoom: 1, centre: null, plotter: null };
+export const zoomedIn = () => view.zoom > 1;
+
+/** Zoom, keeping the point (in the table view's own mm) where it is on the screen. */
+export function zoomBy(factor, point = focus()) {
+  let zoom = clamp(view.zoom * factor, ...ZOOM);
+  if (Math.abs(zoom - 1) < 0.03 && Math.abs(factor - 1) > 0.03) zoom = 1; // the buttons come back to exactly 1
+  const k = view.zoom / zoom;
+  view.centre = view.centre.map((c, i) => point[i] + (c - point[i]) * k);
+  view.zoom = zoom;
+  scene();
+}
+
+/** Move the view by screen pixels. */
+export function panBy(dx, dy) {
+  view.centre = [view.centre[0] - dx * unit, view.centre[1] - dy * unit];
+  scene();
+}
+
+/** What the buttons zoom towards: the chosen layer, or the middle of the canvas. */
+function focus() {
+  const layer = selectedLayer(), [w, h] = size(), p = layer ? [layer.at.x, layer.at.y] : [w / 2, h / 2];
+  return state.showPlotter ? toWorld(p, placement()) : p;
+}
 
 // The plan's timeline. Events are { pen, up, pts, t0, t1 } in machine mm and seconds.
 
@@ -82,10 +110,11 @@ function ink() {
     return;
   }
   const preview = run.mode === 'preview', events = plan.events, time = run.time, index = eventIndexAt(events, time);
-  if (plan.drawn > index || !group.firstChild || group.plan !== plan || group.mode !== run.mode) {
+  if (plan.drawn > index || !group.firstChild || group.plan !== plan || group.mode !== run.mode || group.unit !== unit) {
     group.innerHTML = '<g></g><path></path>';
     group.plan = plan;
     group.mode = run.mode;
+    group.unit = unit;
     plan.drawn = 0;
   }
   const style = (e, line) => {
@@ -129,25 +158,39 @@ export function scene() {
   const [w, h] = size(), [fw, fh] = tableFootprint(), el = $('#scene'), W = el.clientWidth || 900, H = el.clientHeight || 500;
   const box = state.showPlotter ? [-136, -172, Math.max(536, fw) + 136, Math.max(REACH[1] + 24, fh) + 172] : [0, 0, w, h];
   const margin = state.showPlotter ? 26 : 46;
-  unit = Math.max(box[2] / (W - 2 * margin), box[3] / (H - 2 * margin));
-  el.setAttribute('viewBox', [box[0] + box[2] / 2 - W * unit / 2, box[1] + box[3] / 2 - H * unit / 2, W * unit, H * unit]);
+  const fit = Math.max(box[2] / (W - 2 * margin), box[3] / (H - 2 * margin));
+  if (view.plotter !== state.showPlotter) Object.assign(view, { zoom: 1, centre: null, plotter: state.showPlotter });
+  unit = fit / view.zoom;
+  view.centre = [W, H].map((length, i) => {
+    const middle = box[i] + box[i + 2] / 2, slack = Math.max(0, length * (fit - unit) / 2);
+    let c = view.centre?.[i] ?? middle;
+    if (state.step && state.target && !state.dragging && zoomedIn()) { // the pen being aligned stays in sight
+      const room = Math.max(0, length / 2 - PAD_ROOM) * unit;
+      c = clamp(c, state.target[i] - room, state.target[i] + room);
+    }
+    return clamp(c, middle - slack, middle + slack);
+  });
+  el.setAttribute('viewBox', [view.centre[0] - W * unit / 2, view.centre[1] - H * unit / 2, W * unit, H * unit]);
+  el.style.cursor = zoomedIn() ? 'grab' : '';
+  $('#zoomout').disabled = view.zoom <= ZOOM[0];
+  $('#zoomin').disabled = view.zoom >= ZOOM[1];
 
   const place = placement(), U = unit, run = state.run;
-  const view = state.showPlotter ? canvasTransform(place) : '';
+  const lay = state.showPlotter ? canvasTransform(place) : '';
   const busy = run || state.step, painting = isPainting() && state.painting;
   const mark = (x, y, a, b) => `M${x + a * 12 * U} ${y}H${x}V${y + b * 12 * U}`;
 
   const photo = painting && painting.url && !painting.hide
     ? `<image href="${escapeHtml(painting.url)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice"/>` : '';
   put('#gC', `<rect width="${w}" height="${h}" x="${U}" y="${2.5 * U}" fill="#000" opacity="var(--shadow)" style="filter:blur(4px)"/><rect width="${w}" height="${h}" fill="var(--paper)"/>${photo}`)
-    .setAttribute('transform', view);
+    .setAttribute('transform', lay);
   $('#gC').setAttribute('opacity', state.step ? 0.6 : 1);
   put('#gR', state.showPlotter
     ? `<path d="${mark(0, 0, 1, 1) + mark(REACH[0], 0, -1, 1) + mark(REACH[0], REACH[1], -1, -1) + mark(0, REACH[1], 1, -1)}" fill="none" stroke="var(--accent)" stroke-width="${1.4 * U}"/><rect width="${REACH[0]}" height="${REACH[1]}" fill="none" stroke="var(--accent)" stroke-opacity=".28" stroke-width="${U}"/>`
     : '');
 
   const unreachable = new Set(outOfReach());
-  $('#gA').setAttribute('transform', view);
+  $('#gA').setAttribute('transform', lay);
   $('#gA').setAttribute('opacity', state.step ? 0.35 : 1);
   $('#gI').setAttribute('transform', state.showPlotter ? '' : machineToCanvasTransform(place));
   const under = l => useOf(l) === 'background';

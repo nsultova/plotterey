@@ -50,10 +50,16 @@ Without installing, use `uv run plotterey` in this folder.
 5. Drop your SVGs. **Preview**, then **Plot**.
 6. After a layer, swap the pen and click **Next layer**, or **Done** to stop there.
 
+**Aligning a painting.** Click the ringed dot at its corner. Move the pen with the arrows until it hovers over the
+real corner, then click ✓. The pen travels along the back edge; do the same there. After that, don't move the
+painting. After a new **Home**, align again.
+
 **Layers.** Click one to plot only that one. The pen is still to plot, ✓ is plotted, the crossed-out pen is never plotted; click the icon to switch.
 
 **Right-click a layer** (or a photo) for **Print**, **Don't print** and **Background**. Only layers set to Print are
 plotted. A background lies under everything else; a photo is always one, and can be converted to SVG there.
+
+**Zoom.** Use + and − at the bottom right of the table, or the mouse wheel. Zoomed in, drag the empty table to move around.
 
 **Stop.** Click **Pause** or press the button on the plotter. **Abort** ends the plot. If the arm runs
 into something, pull the power plug.
@@ -70,7 +76,8 @@ It is for drawings and solid shapes, not for shaded photos.
 ## Additional
 
 Put it at `personal/signature/signature.svg` and it is added to every artwork. Git ignores `personal/`,
-so make your own backup of it.
+so make your own backup of it. With a second file beside it, `signature-border.svg`, the signature's layer gets a
+button to switch the border on and off.
 
 Your current work is saved in `~/.local/share/plotterey/`
 

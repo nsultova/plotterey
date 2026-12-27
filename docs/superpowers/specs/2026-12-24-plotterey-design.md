@@ -170,7 +170,8 @@ the place of the plotted mark, and a click on it goes back to Print. The paintin
 
 `personal/signature/signature.svg` is loaded by a small generic loader. If the folder is missing, the
 row does not appear and nothing else changes. No other file mentions its content. The black rectangle in
-the original file is removed when preparing it.
+the original file is removed when preparing it. An optional `signature-border.svg` beside it is the version with
+the rectangle; a button on the signature's row switches between them, and the letters keep their size and place.
 
 ## Safety and privacy
 

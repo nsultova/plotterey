@@ -175,7 +175,8 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
         return HTMLResponse(text, headers={"content-security-policy": POLICY, "cache-control": "no-store"})
 
     async def signature(request):
-        file = personal / "signature" / "signature.svg"
+        name = "signature-border.svg" if request.url.path.endswith("/border") else "signature.svg"
+        file = personal / "signature" / name
         if not file.exists():
             return Response(status_code=404)
         return PlainTextResponse(file.read_text())
@@ -236,6 +237,7 @@ def create_app(controller: Controller, token: str, web: Path, data: Path, person
         routes=[
             Route("/", page),
             Route("/api/signature", signature),
+            Route("/api/signature/border", signature),
             Route("/api/project", project, methods=["GET", "PUT"]),
             Route("/api/photo", add_photo, methods=["POST"]),
             Route("/api/photo/{sha}", photo),

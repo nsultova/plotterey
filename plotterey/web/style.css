@@ -380,6 +380,18 @@ main {
   right: 16px;
 }
 
+#zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+}
+
+#zoom :disabled {
+  opacity: .35;
+  pointer-events: none;
+}
+
 #pad {
   position: absolute;
   width: 0;

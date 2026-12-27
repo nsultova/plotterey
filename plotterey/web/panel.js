@@ -2,7 +2,7 @@
 
 import { escapeHtml } from './geometry.js';
 import {
-  isPainting, layerById, outOfReach, overTheEdge, printable, scope, selectedLayer, size, state, useOf,
+  hasBorder, isPainting, layerById, outOfReach, overTheEdge, printable, scope, selectedLayer, size, state, useOf,
 } from './layers.js';
 import { server } from './link.js';
 import { shortNumber } from './photo.js';
@@ -25,6 +25,7 @@ function mark(layer) {
 const COPY = icon('M7 7h9v9H7zM4 13V4h9');
 const SAVE = icon('M10 3v9M6.500 8.500L10 12l3.500-3.500M4 16h12');
 const BIN = icon('M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10');
+const BORDER = icon('M2.500 5h15v10h-15zM5.500 11.500c1.500-4 3-4 3 0s2 2 3-1.500 1.500 1.500 3 .5');
 const PEN = 'M12.500 4l3.500 3.500L8 15.500l-4.500 1 1-4.500z';
 export const USES = {
   print: ['Print', icon(PEN)],
@@ -83,11 +84,12 @@ function row(layer) {
   const traced = layer.geo.middle;
   const fill = layer.geo.shapes.length
     ? `${traced ? `<button data-fill="line" aria-pressed="${!!layer.middle}">Line</button>` : ''}<button data-fill="" aria-pressed="${!layer.middle && !layer.fill}">Hollow</button><button data-fill="1" aria-pressed="${!layer.middle && layer.fill}">Filled</button>` : '';
+  const border = layer.sign && hasBorder() ? `<button class="ib" data-border aria-pressed="${!!layer.border}" aria-label="Border" style="margin-left:auto">${BORDER}</button>` : '';
   const remove = layer.sign ? '' : `<button class="ib" data-del aria-label="Delete layer" style="margin-left:0">${BIN}</button>`;
   return `<div class="layer ${layer.hide ? 'off' : ''}">${header}<div class="ctl">`
     + `<label title="Width">${icon('M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3')}<input type="range" data-w min="5" max="${Math.ceil(Math.max(size()[0], width))}" value="${width}" aria-label="Width"><input class="num" type="number" data-w min="1" step="1" value="${Math.round(width)}" aria-label="Width in mm">mm</label>`
     + `<label title="Tilt">${icon('M3 16h14M3 16L14 5M11 16a8 8 0 0 0-2.300-5.700')}<input type="range" data-r min="-180" max="180" value="${layer.at.angle}" aria-label="Tilt"><input class="num" type="number" data-r value="${Math.round(layer.at.angle)}" aria-label="Tilt in degrees">°</label>`
-    + `<div class="fill${traced ? ' traced' : ''}">${fill}${traced ? `<i></i><button class="ib" data-save aria-label="Save as SVG" style="margin-left:auto">${SAVE}</button>` : ''}<button class="ib" data-copy aria-label="Copy layer" style="margin-left:${traced ? 0 : 'auto'}">${COPY}</button>${remove}</div></div></div>`;
+    + `<div class="fill${traced ? ' traced' : ''}">${fill}${traced ? `<i></i><button class="ib" data-save aria-label="Save as SVG" style="margin-left:auto">${SAVE}</button>` : ''}${border}<button class="ib" data-copy aria-label="Copy layer" style="margin-left:${traced || border ? 0 : 'auto'}">${COPY}</button>${remove}</div></div></div>`;
 }
 
 function photoRow(p) {

@@ -45,6 +45,9 @@ SIGNATURE = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">'
     '<path d="M5 30c10-30 20 10 30-10s15 15 25 0 20-20 30 5" fill="#000"/></svg>'
 )
+# The same letters, larger and elsewhere, in a frame that is not centred on them.
+SIGNATURE_BORDER = SIGNATURE.replace("0 0 120 40", "0 0 400 200").replace(
+    '<path d="M5 30', '<path transform="translate(40 20) scale(2)" d="M-10-5H120V45H-10zM5 30')
 
 
 class Site:
@@ -56,6 +59,7 @@ class Site:
         if signature:
             (personal / "signature").mkdir(parents=True)
             (personal / "signature" / "signature.svg").write_text(SIGNATURE)
+            (personal / "signature" / "signature-border.svg").write_text(SIGNATURE_BORDER)
         self.data = folder / "data"
         self.hovering: list[list[int]] = []  # parts of board.travels made while aligning, at a height set by eye
         controller = Controller(lambda: Ebb(self.board), simulated=True)
@@ -868,6 +872,67 @@ async def uses(site, page, folder):
     assert await page.js("!!document.querySelector('#gC image')"), "the photo went away"
 
 
+async def details(site, page, folder):
+    """The signature's border, and zooming and moving the table view."""
+    letters = """(() => { const u = document.querySelector('#gA use'), d = document.querySelector(u.getAttribute('href'));
+        const paths = d.getAttribute('d').split('M').filter(Boolean).map(p => p.split(/[^-\\d.e]+/).filter(Boolean).map(Number));
+        const m = document.querySelector('#gA').getScreenCTM().inverse().multiply(u.getScreenCTM());
+        const boxes = paths.map(v => { const q = []; for (let i = 0; i + 1 < v.length; i += 2) q.push(new DOMPoint(v[i], v[i + 1]).matrixTransform(m));
+          const x = q.map(p => p.x), y = q.map(p => p.y); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)] });
+        return boxes.sort((a, b) => (a[2] - a[0]) - (b[2] - b[0])) })()"""
+    near = lambda a, b, by=0.1: all(abs(p - q) < by for p, q in zip(a, b))
+    await page.wait("!!document.querySelector('#sigslot .layer')")
+    await page.click("#sigslot .name")
+    await page.wait("!!document.querySelector('[data-border]')", what="the border button")
+    plain = await page.js(letters)
+    assert len(plain) == 1, plain
+    await page.click("[data-border]")
+    framed = await page.js(letters)
+    assert len(framed) == 2 and near(framed[0], plain[0]), f"the letters moved: {plain}, {framed}"
+    assert not await page.overflow(), await page.overflow()
+    await page.screenshot(SHOTS / "plotterey-sand-border.png")
+    await asyncio.sleep(0.8)
+    await page.reload()
+    await page.wait("!!document.querySelector('#sigslot .layer')", what="the signature row")
+    await page.click("#sigslot .name")
+    await page.wait("document.querySelector('[data-border]')?.getAttribute('aria-pressed') === 'true'", what="the border back after a reload")
+    assert near((await page.js(letters))[0], plain[0]), "the letters moved in a reload"
+    await page.click("[data-border]")
+    assert near((await page.js(letters))[0], plain[0], 0.01), "the letters did not come back"
+
+    box = "document.querySelector('#scene').getAttribute('viewBox').split(',').map(Number)"
+    whole = await page.js(box)
+    under = "(() => { const p = new DOMPoint(700, 300).matrixTransform(document.querySelector('#scene').getScreenCTM().inverse()); return [p.x, p.y] })()"
+    await page.click("#zoomin")
+    await page.click("#zoomin")
+    closer = await page.js(box)
+    assert abs(whole[2] / closer[2] - 1.5625) < 0.001, (whole, closer)
+    point = await page.js(under)
+    wheel = lambda dy: page.send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 700, "y": 300, "deltaX": 0, "deltaY": dy})
+    await wheel(-100)
+    await page.wait(f"{box}[2] < {closer[2]} - 1", what="the wheel to zoom")
+    assert near(await page.js(under), point, 0.5), "the wheel did not zoom at the mouse"
+    before = await page.js(box)
+    mouse = lambda kind, x, y: page.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "buttons": int(kind != "mouseReleased"), "clickCount": 1})
+    await mouse("mousePressed", 700, 300)
+    await mouse("mouseMoved", 670, 280)
+    await mouse("mouseMoved", 660, 270)
+    await mouse("mouseReleased", 660, 270)
+    after = await page.js(box)
+    unit = before[2] / await page.js("document.querySelector('#scene').clientWidth")
+    assert near(after[:2], [before[0] + 40 * unit, before[1] + 30 * unit], 0.5), f"the table did not follow the mouse: {before}, {after}"
+    assert await page.js("!!document.querySelector('#sigslot .ctl')"), "moving the table dropped the selection"
+    await page.screenshot(SHOTS / "plotterey-sand-zoom.png")
+    for _ in range(12):
+        await page.click("#zoomin")
+    assert await page.js("document.querySelector('#zoomin').disabled")
+    for _ in range(12):
+        await page.click("#zoomout")
+    assert abs((await page.js(box))[2] / whole[2] - 1.25) < 0.001 and await page.js("document.querySelector('#zoomout').disabled")
+    await page.click("#zoomin")
+    assert near(await page.js(box), whole, 0.01), "the whole view did not come back"
+
+
 def ring_png(width: int, height: int, radius: float = 80) -> bytes:
     """A thin black ring on white, a little above the middle."""
     dark = lambda x, y: radius and abs(math.hypot(x - width / 2, y - height * 0.4) - radius) < 1.3
@@ -899,6 +964,7 @@ async def main() -> int:
         part("realign", False, realign),
         part("traced", False, traced),
         part("uses", False, uses),
+        part("details", True, details),
         return_exceptions=True,
     )
     failed = [r for r in results if isinstance(r, BaseException)]

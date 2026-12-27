@@ -9,7 +9,8 @@ import {
 } from './geometry.js';
 import {
   addSignature, addSvg, addTrace, copyLayer, corners, deleteLayer, dropMissingSignature, forgetAlignment, groupPasses,
-  isPainting, layerById, markPlotted, newCanvas, newPen, placement, remember, restore, saveable, scope, selectedLayer, state,
+  isPainting, layerById, markPlotted, newCanvas, newPen, placement, remember, restore, saveable, scope, selectedLayer,
+  setBorder, state,
   strokes, svgFile, tableFootprint, toMachine, undo,
 } from './layers.js';
 import {
@@ -22,7 +23,7 @@ import { closePen, heightUnderWay, initPens, onServerState, openPen, setHeight, 
 import { trace } from './trace.js';
 import { addPhoto, initPhoto, openPaintingDialog } from './photo.js';
 import {
-  canGrab, forgetCachePath, headPosition, positionAt, preparePlan, scene,
+  canGrab, forgetCachePath, headPosition, panBy, positionAt, preparePlan, scene, zoomBy, zoomedIn,
 } from './scene.js';
 
 const $ = selector => document.querySelector(selector);
@@ -630,6 +631,8 @@ function onClick(event) {
   }
   if (data.j) return nudge(...data.j.split(',').map(Number));
   switch (button.id) {
+    case 'zoomin': return zoomBy(1.25);
+    case 'zoomout': return zoomBy(0.8);
     case 'yes': return confirmCorner();
     case 'raise': return hover(0.5);
     case 'lower': return hover(-0.5);
@@ -701,6 +704,10 @@ function onClick(event) {
         const layer = selectedLayer();
         layer.middle = data.fill === 'line';
         if (!layer.middle) layer.fill = !!data.fill;
+      } else if ('border' in data) {
+        remember();
+        const layer = selectedLayer();
+        setBorder(layer, !layer.border);
       } else if ('save' in data) {
         return download(selectedLayer());
       } else if ('copy' in data) {
@@ -804,7 +811,7 @@ const pointIn = (event, selector = '#scene') => {
   const p = new DOMPoint(event.clientX, event.clientY).matrixTransform($(selector).getScreenCTM().inverse());
   return [p.x, p.y];
 };
-let grab = null, drag = null, resize = null, lastMove = 0, warnedTilt = false;
+let grab = null, drag = null, resize = null, pan = null, lastMove = 0, warnedTilt = false;
 
 function dragPen(event) {
   const p = pointIn(event);
@@ -829,6 +836,12 @@ function dragPen(event) {
   scene();
 }
 
+function deselect() {
+  if (!state.selected || state.run || state.step) return;
+  state.selected = null;
+  draw();
+}
+
 function initTable() {
   const table = $('#scene');
   table.addEventListener('pointerdown', event => {
@@ -845,16 +858,20 @@ function initTable() {
       else drag = { layer, from: [p[0] - layer.at.x, p[1] - layer.at.y] };
       if (state.selected != layer.id) { state.selected = layer.id; draw(); }
     } else {
-      if (!event.target.closest('#ring,#home,#hint') && state.selected && !state.run && !state.step) {
-        state.selected = null;
-        draw();
-      }
-      return;
+      if (event.target.closest('#ring,#home,#hint')) return;
+      if (!zoomedIn()) return deselect();
+      pan = { x: event.clientX, y: event.clientY, moved: false };
     }
     table.setPointerCapture(event.pointerId);
   });
   table.addEventListener('pointermove', event => {
     if (grab) dragPen(event);
+    else if (pan) {
+      const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+      if (!pan.moved && Math.hypot(dx, dy) < 4) return; // still a click
+      pan = { x: event.clientX, y: event.clientY, moved: true };
+      panBy(dx, dy);
+    }
     else if (drag) {
       const p = pointIn(event, '#gA');
       drag.layer.at.x = p[0] - drag.from[0];
@@ -874,8 +891,16 @@ function initTable() {
       state.dragging = null;
     }
     if (drag || resize) changed();
-    grab = drag = resize = null;
+    if (pan && !pan.moved) deselect();
+    grab = drag = resize = pan = null;
   });
+  table.addEventListener('pointercancel', () => { pan = null; });
+  table.addEventListener('wheel', event => {
+    event.preventDefault();
+    if (grab || drag || resize || pan) return;
+    const pixels = event.deltaY * (event.deltaMode ? 30 : 1);
+    zoomBy(Math.exp(-clamp(pixels, -120, 120) * 0.0015), pointIn(event));
+  }, { passive: false });
 }
 
 const setupPen = newPen('#7a1420'); // what the panel adjusts while there is nothing to draw
@@ -924,7 +949,7 @@ async function start() {
   }
   try {
     const signature = await loadSignature();
-    if (signature) addSignature(signature);
+    if (signature) addSignature(signature, await loadSignature(true).catch(() => null));
     else dropMissingSignature();
   } catch (error) {
     dropMissingSignature();

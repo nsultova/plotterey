@@ -108,9 +108,9 @@ export async function uploadPhoto(blob) {
   return (await reply.json()).sha;
 }
 
-/** The owner's signature, or null when there is none. */
-export async function loadSignature() {
-  const reply = await fetch('/api/signature', { cache: 'no-store' });
+/** The owner's signature, or the one with a border; null when there is none. */
+export async function loadSignature(border = false) {
+  const reply = await fetch(border ? '/api/signature/border' : '/api/signature', { cache: 'no-store' });
   if (reply.status === 404) return null;
   if (!reply.ok) throw Error('The signature could not be loaded');
   return reply.text();

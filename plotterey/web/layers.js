@@ -268,11 +268,12 @@ export function svgFile(layer) {
 export function placeSignature() {
   const layer = state.layers.find(l => l.sign);
   if (!layer) return;
+  const { geo } = layer;
   const [w, h] = size(), width = clamp(w * 0.21, 20, 120), margin = clamp(Math.min(w, h) * 0.06, 6, 34);
-  layer.at.scale = width / layer.geo.w;
+  layer.at.scale = width / (geo.letters?.w ?? geo.w); // a border goes around it, the letters keep their size
   layer.at.angle = 0;
-  layer.at.x = w - width / 2 - margin;
-  layer.at.y = h - layer.geo.h * layer.at.scale / 2 - margin;
+  layer.at.x = w - geo.w * layer.at.scale / 2 - margin;
+  layer.at.y = h - geo.h * layer.at.scale / 2 - margin;
 }
 
 export function copyLayer(layer) {
@@ -325,7 +326,7 @@ export function saveable() {
   };
   const layers = state.layers.map(l => ({
     id: l.id, name: l.name, geo: l.sign ? null : l.geo, at: indexIn(places, l.at), pen: indexIn(pens, l.pen),
-    fill: l.fill, middle: !!l.middle, hide: l.hide, sign: l.sign, plotted: !!l.plotted, use: useOf(l),
+    fill: l.fill, middle: !!l.middle, hide: l.hide, sign: l.sign, border: !!l.border, plotted: !!l.plotted, use: useOf(l),
   }));
   const p = state.painting;
   return {
@@ -369,14 +370,46 @@ export function restore(saved) {
   past = [];
 }
 
+let signatures = {}; // the signature's lines, without and with a border
+
+/** The signature with a border, at the size where its letters are as wide as `width`. */
+function bordered(text, width) {
+  const geo = parseSvg(text).L[0], rings = [...geo.shapes.flatMap(s => s.rings), ...geo.lines];
+  const boxes = rings.map(ring => {
+    const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]), most = (f, v) => v.reduce((a, b) => f(a, b));
+    return [most(Math.min, xs), most(Math.min, ys), most(Math.max, xs), most(Math.max, ys)];
+  });
+  const around = b => b[2] - b[0] > geo.w * 0.99 && b[3] - b[1] > geo.h * 0.99, inner = boxes.filter(b => !around(b));
+  const [x0, y0, x1, y1] = [Math.min, Math.min, Math.max, Math.max].map((f, i) => f(...(inner.length ? inner : boxes).map(b => b[i])));
+  const k = width / (x1 - x0), sized = line => line.map(p => [p[0] * k, p[1] * k]);
+  return {
+    ...geo, w: geo.w * k, h: geo.h * k, lines: geo.lines.map(sized),
+    shapes: geo.shapes.map(s => ({ ...s, rings: s.rings.map(sized) })),
+    letters: { w: width, x: (x0 + x1) / 2 * k, y: (y0 + y1) / 2 * k },
+  };
+}
+
+export const hasBorder = () => !!signatures.border;
+
+/** Draw the signature with or without its border. The letters stay where they are. */
+export function setBorder(layer, border) {
+  const geo = border ? signatures.border : signatures.plain;
+  if (!geo || geo === layer.geo) return;
+  const from = layer.geo.letters || { x: 0, y: 0 }, to = geo.letters || { x: 0, y: 0 }, { at } = layer;
+  const [x, y] = rotate([(from.x - to.x) * at.scale, (from.y - to.y) * at.scale], at.angle);
+  Object.assign(layer, { geo, border, key: null, at: { ...at, x: at.x + x, y: at.y + y } });
+}
+
 /** The signature arrives after the saved work: give it back its saved place and pen. */
-export function addSignature(text) {
+export function addSignature(text, borderText) {
   const saved = state.layers.find(l => l.sign && !l.geo);
   state.layers = state.layers.filter(l => !(l.sign && !l.geo));
   const selected = state.selected;
   addSvg(text, 'Signature', true);
   const layer = state.layers.find(l => l.sign);
-  if (saved && layer) Object.assign(layer, { at: saved.at, pen: saved.pen, fill: saved.fill, hide: saved.hide, plotted: saved.plotted, use: saved.use });
+  signatures = { plain: layer.geo, border: borderText && bordered(borderText, layer.geo.w) };
+  if (saved?.border) setBorder(layer, true); // the saved place is the one with the border
+  if (saved) Object.assign(layer, { at: saved.at, pen: saved.pen, fill: saved.fill, hide: saved.hide, plotted: saved.plotted, use: saved.use });
   state.selected = selected;
 }
 
